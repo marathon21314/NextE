@@ -154,6 +154,7 @@ export {
   THUMBNAIL_VISUAL_ERROR,
 } from './components/EhThumbnail'
 export { EhImageKnifeImage } from './components/EhImageKnifeImage'
+export { ImageKnifeProRuntime } from './services/ImageKnifeProRuntime'
 export { EhSpriteThumbnail } from './components/EhSpriteThumbnail'
 export { PreviewThumbTile } from './components/PreviewThumbTile'
 export { RatingStars } from './components/RatingStars'
@@ -551,6 +552,7 @@ export {
   ReaderSuperResolutionCapabilities,
   ReaderSuperResolutionResult,
   ReaderSuperResolutionService,
+  ReaderSuperResolutionOptions,
   ReaderSuperResolutionTaskPriority,
   ReaderSuperResolutionTaskState,
   readerSuperResolutionProcess,
@@ -616,6 +618,7 @@ export {
 export {
   DownloadExportFile,
   DownloadExportFormat,
+  DownloadBatchExportResult,
   DownloadExportService,
 } from './services/DownloadExportService'
 export { ImagePageRouteService, ImagePageRouteTarget } from './services/ImagePageRouteService'
@@ -1215,6 +1218,8 @@ export { ClipboardLinkSettings } from './settings/ClipboardLinkSettings'
 export { ListModeSettings } from './settings/ListModeSettings'
 export { GalleryDetailTransitionSettings } from './settings/GalleryDetailTransitionSettings'
 export { GalleryTitleSettings } from './settings/GalleryTitleSettings'
+export { ReaderContinuationSettings, ReaderContinuationSettingsState, connectReaderContinuationSettings }
+  from './settings/ReaderContinuationSettings'
 export { ReadModeSettings } from './settings/ReadModeSettings'
 export { ReaderImageCacheSettings } from './settings/ReaderImageCacheSettings'
 export { ReadButtonStyleSettings, ReadButtonStyleOption } from './settings/ReadButtonStyleSettings'
@@ -1292,3 +1297,8 @@ export { ReaderSettingsTabs } from './components/ReaderSettingsTabs'
 export { ReaderDisplaySettingsContent } from './components/ReaderDisplaySettingsContent'
 export { ReaderDisplayState, connectReaderDisplay, readerImageEffects } from './state/ReaderDisplayState'
 export { ReaderBrightnessController } from './model/ReaderBrightnessController'
+
+export { ReaderGallerySettings } from './settings/ReaderGallerySettings'
+export { READER_SUPER_RESOLUTION_INPUT_OPTIONS } from './state/ReadModeState'
+
+export { ReaderSettingOption } from "./components/ReaderSettingOption"

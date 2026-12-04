@@ -9,6 +9,14 @@
       "value": "#191919"
     },
     {
+      "name": "modal_card_background",
+      "value": "#80191919"
+    },
+    {
+      "name": "gallery_detail_card_background",
+      "value": "#73191919"
+    },
+    {
       "name": "reader_tap_zone_previous",
       "value": "#CCFF7733"
     },

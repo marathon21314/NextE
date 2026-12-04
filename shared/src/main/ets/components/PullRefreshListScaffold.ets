@@ -28,6 +28,8 @@ export struct PullRefreshListScaffold {
   @Param backToTop: boolean = true
   @Param controller: PullRefreshController = new PullRefreshController()
   @Local measuredWidth: number = 0
+  @Local private refreshScrollEnabled: boolean = true
+  @Local private nativeSpringEdges: number = EffectEdge.START | EffectEdge.END
   @Event onRefresh?: () => Promise<void>
   @Event onBottomRefresh?: () => Promise<void>
   @Event canStartBottomRefresh?: () => boolean
@@ -35,6 +37,7 @@ export struct PullRefreshListScaffold {
   @Event onScrollIndex?: (start: number, end: number, center: number) => void
   @Event onDidScroll?: (offset: number, state: ScrollState) => void
   @Event onUserScroll?: () => void
+  @Event onTopPullOffsetChange?: (offset: number) => void
   @Event onScrollEnableChange?: (enabled: boolean) => void
   @Event onContentWidth?: (contentWidth: number) => void
   @Event onListAreaChange?: (area: Area) => void
@@ -45,6 +48,7 @@ export struct PullRefreshListScaffold {
       controller: this.controller,
       indicatorTop: this.resolvedIndicatorTop(),
       bottomIndicatorBottom: this.layout.bottomAvoidHeight + this.bottomPadding,
+      onTopPullOffsetChange: this.onTopPullOffsetChange,
       onRefresh: async () => {
         if (this.onRefresh) {
           await this.onRefresh()
@@ -62,10 +66,14 @@ export struct PullRefreshListScaffold {
         return false
       },
       onScrollEnableChange: (enabled: boolean) => {
+        this.refreshScrollEnabled = enabled
         if (this.onScrollEnableChange) {
           this.onScrollEnableChange(enabled)
         }
-      }
+      },
+      onNativeSpringEdgesChange: (edges: number) => {
+        this.nativeSpringEdges = edges
+      },
     }) {
       List({ space: this.listSpace, scroller: this.scroller }) {
         ListItem() {
@@ -88,7 +96,7 @@ export struct PullRefreshListScaffold {
           this.maybeLoadOnTailAppear()
         })
       }
-      .enableScrollInteraction(this.scrollEnabled)
+      .enableScrollInteraction(this.scrollEnabled && this.refreshScrollEnabled)
       .maintainVisibleContentPosition(true)
       .backToTop(this.backToTop)
       .sticky(this.stickyHeaders ? StickyStyle.Header : StickyStyle.None)
@@ -123,8 +131,10 @@ export struct PullRefreshListScaffold {
       .height('100%')
       .padding({ left: this.horizontalPadding, right: this.horizontalPadding })
       .clip(false)
-      // PullRefresh owns the edge drag offset; native spring would add a second movement layer.
-      .edgeEffect(EdgeEffect.None)
+      .edgeEffect(this.nativeSpringEdges === 0 ? EdgeEffect.None : EdgeEffect.Spring, {
+        alwaysEnabled: true,
+        effectEdge: this.nativeSpringEdges || EffectEdge.END,
+      })
       .onAreaChange((_oldValue: Area, newValue: Area) => {
         this.measuredWidth = newValue.width as number
         if (this.onListAreaChange) {

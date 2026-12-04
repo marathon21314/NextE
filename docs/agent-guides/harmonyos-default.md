@@ -47,6 +47,7 @@
 - 设置项按用户心智归类，根设置页只放分类入口；半模态、设置页、管理页和选择列表先查项目内
   同类实现，再决定是否需要局部扩展。
 - 公共半模态列表保留原生标题避让。滚动时列表项可以继续绘制到 HDS 标题下方的渐变区，回顶后首行恢复清晰。
+- 系统沉浸材质半模态里的公共分组卡片沿用 Koma 的 50% 不透明度，仅作用于卡片填充。浅色和深色分别使用 NextE 自己的卡片底色。页面内联 builder 若跨组件边界则显式传入半模态场景，旧系统、普通页面和显式指定的底色使用原色。依据 [Koma 半模态卡片](https://github.com/honjow/Koma/commit/d97125d6) 与 [阅读分组场景](https://github.com/honjow/Koma/commit/8e6d8b72)。
 - 一个 ArkUI 触发节点只拥有一个 `bindMenu` 或 `bindSheet`；弹层必须绑定到实际触发按钮，不用
   脱离触发节点的代理容器。
 - 原生动画由状态变化驱动；复杂子树可用 `renderGroup(true)`。动画期间避免频繁改变 width、
@@ -58,6 +59,7 @@
   可见数据；terminal empty 只在请求完成且结果确认为空时出现。
 - 有 seed/cache 时先展示，再后台补全。分页或刷新失败保留旧内容并给出 inline error/toast/retry。
 - 输入、键盘、滚动、弹层和手势必须有单一所有者；不要叠加多套命中层、滚动容器或键盘避让。
+- 使用 `PullRefresh` 的列表保留下拉刷新及有动作的上拉。手指拉动和刷新指示器收回期间，同一边缘由刷新容器移动内容。普通甩动和没有上拉动作的末尾由列表原生弹簧回弹，短列表也适用。依据 [ArkUI 滚动组件的边缘效果](https://developer.huawei.com/consumer/cn/doc/harmonyOS-references/ts-container-scrollable-common/)。
 - 滚动末尾为系统安全区、悬浮控件或视觉间距保留的空间属于滚动内容。更换滚动所有者时，不得把
   末尾 `Blank`、spacer 或 content inset 机械改成父容器固定 padding，从而永久缩小可视区域。
   系统半模态已经处理的键盘或安全区也不得在内层重复占用；局部 inset 必须对应当前容器仍然存在的
