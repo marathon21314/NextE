@@ -4,33 +4,27 @@ import { deviceInfo } from '@kit.BasicServicesKit'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { SegmentButtonTheme } from '../theme/SegmentButtonTheme'
 
-/** Default backplate height for NextE segmented controls; items settle 4 vp inside it. */
-export const NEXT_E_SEGMENT_CONTROL_HEIGHT: number = 44
-
-export function nexteSegmentItemMinHeight(controlHeight: number): number {
-  // Budget the 4 vp inset inside the control height and still allow larger text to grow.
-  return controlHeight - 2 * ThemeConstants.SPACE_XS
-}
-
-/** Settled selection contrast (Koma): a soft fill under the label instead of the native solid token. */
-export function nexteSegmentSelectedBackground(effectiveDark: boolean): ColorMetrics {
-  return effectiveDark ? ColorMetrics.rgba(255, 255, 255, 31 / 255) : ColorMetrics.rgba(0, 0, 0, 31 / 255)
-}
-
 /**
- * The shared segmented control for all sheet/list/title-bar switchers. Callers pass
- * ThemeDisplayState.effectiveDark so the build depends on the current theme and every ColorMetrics here
- * re-resolves after a dark/light switch (SegmentButtonTheme's tracked pattern). immersiveTitle mounts the
- * native immersive material with the interactive touch highlight when the control sits in an HDS title slot.
+ * Shared segmented control for NextE switchers. It owns the approved Koma style layer only:
+ * settled selection fill, brand selected label, native tokens elsewhere, theme re-resolution and,
+ * in immersive title slots, the native immersive material with interactive touch highlight.
+ * Geometry stays with each call site: height, padding, item padding and font size are parameters
+ * that default to "not set", so existing sheets and bars keep their original metrics.
  */
 @ComponentV2
 export struct NextESegmentedControl {
   @Param labels: string[] = []
   @Param selectedIndex: number = 0
-  @Param controlHeight: number = NEXT_E_SEGMENT_CONTROL_HEIGHT
-  @Param controlWidth: number | ResourceStr = '100%'
   @Param effectiveDark: boolean = false
   @Param immersiveTitle: boolean = false
+  @Param controlWidth: number | ResourceStr = '100%'
+  /** 0 keeps the native intrinsic height; otherwise the node never shrinks below it. */
+  @Param minHeight: number = 0
+  /** Uniform outer padding of the segment node; 0 keeps the original no-padding layout. */
+  @Param outerPadding: number = 0
+  @Param itemFontSize: number | undefined = undefined
+  @Param itemPaddingV: number | undefined = undefined
+  @Param itemPaddingH: number | undefined = undefined
   @Event select: (index: number) => void = (_index: number) => {}
 
   @Computed
@@ -64,21 +58,19 @@ export struct NextESegmentedControl {
       selectedIndex: this.selectedIndex,
       // The material already settles the drag. Use the system's default selection animation there.
       enableStateAnimation: this.titleMaterial === undefined,
-      itemFontSize: LengthMetrics.vp(ThemeConstants.FONT_SIZE_BODY),
-      itemSelectedFontSize: LengthMetrics.vp(ThemeConstants.FONT_SIZE_BODY),
+      itemFontSize: this.itemFontSize === undefined ? undefined : LengthMetrics.vp(this.itemFontSize),
+      itemSelectedFontSize: this.itemFontSize === undefined ? undefined : LengthMetrics.vp(this.itemFontSize),
       itemFontWeight: FontWeight.Medium,
       itemSelectedFontWeight: FontWeight.Medium,
       itemFontColor: SegmentButtonTheme.itemFont(this.effectiveDark),
       itemSelectedFontColor: ColorMetrics.resourceColor(ThemeConstants.BRAND_PRIMARY),
       buttonBackgroundColor: SegmentButtonTheme.tabButtonBackground(this.effectiveDark),
       itemSelectedBackgroundColor: nexteSegmentSelectedBackground(this.effectiveDark),
-      buttonPadding: LengthMetrics.vp(ThemeConstants.SPACE_XS),
-      itemMinHeight: LengthMetrics.vp(nexteSegmentItemMinHeight(this.controlHeight)),
-      itemPadding: {
-        top: LengthMetrics.vp(ThemeConstants.SPACE_XS),
-        bottom: LengthMetrics.vp(ThemeConstants.SPACE_XS),
-        start: LengthMetrics.vp(ThemeConstants.SPACE_MD),
-        end: LengthMetrics.vp(ThemeConstants.SPACE_MD),
+      itemPadding: this.itemPaddingV === undefined || this.itemPaddingH === undefined ? undefined : {
+        top: LengthMetrics.vp(this.itemPaddingV),
+        bottom: LengthMetrics.vp(this.itemPaddingV),
+        start: LengthMetrics.vp(this.itemPaddingH),
+        end: LengthMetrics.vp(this.itemPaddingH),
       },
       // Selection changes cover both taps and completed native drags. Existing
       // callers still receive their original tap callback, including reselects.
@@ -87,12 +79,12 @@ export struct NextESegmentedControl {
       backgroundSystemMaterial: this.titleMaterial,
     })
       .width(this.controlWidth)
-      .constraintSize({ minHeight: this.controlHeight })
-      .padding({
-        left: ThemeConstants.SPACE_XS,
-        right: ThemeConstants.SPACE_XS,
-        top: ThemeConstants.SPACE_XS,
-        bottom: ThemeConstants.SPACE_XS,
-      })
+      .constraintSize({ minHeight: this.minHeight })
+      .padding(this.outerPadding)
   }
+}
+
+/** Settled selection contrast (Koma): a soft fill under the label instead of the native solid token. */
+export function nexteSegmentSelectedBackground(effectiveDark: boolean): ColorMetrics {
+  return effectiveDark ? ColorMetrics.rgba(255, 255, 255, 31 / 255) : ColorMetrics.rgba(0, 0, 0, 31 / 255)
 }

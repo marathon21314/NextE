@@ -497,6 +497,10 @@ export struct TabEditPage {
                   NextESegmentedControl({
                     labels: this.periodLabels(),
                     selectedIndex: this.periodIndex(),
+                    // Geometry stays exactly as this group had it before the shared control.
+                    minHeight: 44,
+                    outerPadding: ThemeConstants.SPACE_SM,
+                    itemFontSize: ThemeConstants.FONT_SIZE_BODY,
                     effectiveDark: this.themeDisplay.effectiveDark,
                     select: (index: number): void => {
                       this.toplistTl = this.periodForIndex(index)

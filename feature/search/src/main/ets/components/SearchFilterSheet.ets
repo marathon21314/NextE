@@ -183,7 +183,11 @@ export struct SearchFilterSheet {
           NextESegmentedControl({
             labels: this.scopeLabels(),
             selectedIndex: this.scopeIndex(),
-            controlHeight: SEGMENT_HEIGHT,
+            // Geometry stays exactly as this sheet had it before the shared control.
+            minHeight: SEGMENT_HEIGHT,
+            itemPaddingV: 8,
+            itemPaddingH: 8,
+            itemFontSize: FORM_FONT_SIZE,
             effectiveDark: this.themeDisplay.effectiveDark,
             select: (index: number): void => {
               this.setScope(this.scopeForIndex(index))

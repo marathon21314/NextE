@@ -122,7 +122,12 @@ export struct ReaderSettingsTabs {
         NextESegmentedControl({
           labels: this.tabLabels(),
           selectedIndex: this.selected,
-          controlHeight: 48,
+          // Geometry stays exactly as this sheet had it before the shared control.
+          minHeight: 48,
+          outerPadding: ThemeConstants.SPACE_XS,
+          itemPaddingV: ThemeConstants.SPACE_XS,
+          itemPaddingH: ThemeConstants.SPACE_MD,
+          itemFontSize: ThemeConstants.FONT_SIZE_BODY,
           effectiveDark: this.themeDisplay.effectiveDark,
           // The segment sits in the modal title slot above the scrolling lists, exactly where Koma
           // mounts its immersive title segments.

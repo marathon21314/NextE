@@ -76,6 +76,9 @@ export struct AppColorPicker {
       NextESegmentedControl({
         labels: this.modeLabels(),
         selectedIndex: this.mode,
+        // Geometry stays exactly as this picker had it before the shared control.
+        itemPaddingV: 6,
+        itemPaddingH: 8,
         effectiveDark: this.themeDisplay.effectiveDark,
         select: (index: number): void => {
           this.mode = index

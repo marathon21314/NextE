@@ -61,8 +61,11 @@ export struct DownloadTypeBar {
         NextESegmentedControl({
           labels: this.segmentLabels(),
           selectedIndex: this.selectedIndex(),
-          controlHeight: DOWNLOAD_SELECTOR_BAR_HEIGHT - 2 * ThemeConstants.SPACE_XS,
+          // Geometry stays exactly as this bar had it before the shared control.
           controlWidth: ThemeConstants.COMPACT_SEGMENT_BUTTON_WIDTH,
+          itemPaddingV: ThemeConstants.SPACE_XS,
+          itemPaddingH: ThemeConstants.SPACE_MD,
+          itemFontSize: ThemeConstants.FONT_SIZE_BODY,
           effectiveDark: this.themeDisplay.effectiveDark,
           // Same fixed HDS title slot Koma puts its immersive segments in: the switcher stays
           // above the scrolling queue and the system supplies the title material.
