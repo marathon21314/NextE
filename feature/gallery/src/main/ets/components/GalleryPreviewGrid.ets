@@ -27,6 +27,11 @@ import {
   EhThumbnailSnapshotSource,
   SiteModeState,
   connectSiteMode,
+  ThumbnailGridMotionController,
+  ThumbnailGridRect,
+  computeThumbGridRect,
+  computeThumbGridTotalHeight,
+  THUMBNAIL_DEFAULT_LABEL_H,
 } from 'shared'
 
 // Horizontal-mode row thumb height (eros_fe ThumbHorizontalList ~200 incl. labels): each thumb keeps
@@ -160,14 +165,20 @@ export struct GalleryPreviewGrid {
   @Local readerTransition: ReaderThumbnailTransitionState = connectReaderThumbnailTransition();
   @Local galleryDetailTransition: GalleryDetailTransitionState = connectGalleryDetailTransition();
   @Local measuredWidth: number = 0;
+  @Local flightContainerH: number = 0;
+  @Local layoutCols: number = 0;
+  @Local motionEpoch: number = 0;
+  @Local tileLabelH: number = THUMBNAIL_DEFAULT_LABEL_H;
   // Keep one visible row in the initial tree so a cached detail never paints an empty preview card.
   // Only the remaining tiles wait for the transition boundary and idle-frame batching.
   @Local renderedImageCount: number = PREVIEW_RENDER_BATCH_SIZE;
   @Event onOpen: (image: EhGalleryImage) => void = (_image: EhGalleryImage) => {};
   @Event onMore: (initialImagePage: number) => void = (_initialImagePage: number) => {};
   private pinchStartW: number = 0;
+  private pinchStartRawOverride: number = 0;
   private pinchStartCols: number = 0;
   private pinchCommitted: boolean = false;
+  private thumbMotion: ThumbnailGridMotionController = new ThumbnailGridMotionController();
   private preloadedSpriteUrls: string[] = [];
   private renderBatchScheduled: boolean = false;
   private renderBatchEpoch: number = 0;
@@ -180,6 +191,7 @@ export struct GalleryPreviewGrid {
   aboutToDisappear(): void {
     this.renderBatchEpoch += 1
     this.renderBatchScheduled = false
+    this.thumbMotion.reset()
   }
 
   @Monitor('images')
@@ -396,12 +408,23 @@ export struct GalleryPreviewGrid {
     )
   }
 
+  private previewTileMotionId(image: EhGalleryImage): string {
+    return `preview-motion-${this.transitionScope}-${image.page}`
+  }
+
+  private visiblePreviewTileIds(): string[] {
+    return this.renderedImages().map((img: EhGalleryImage): string => this.previewTileMotionId(img))
+  }
+
+  private activeLayoutCols(): number {
+    return this.layoutCols > 0 ? this.layoutCols : this.currentColumns()
+  }
+
   private applyPinch(scale: number): void {
     if (this.pinchCommitted || this.measuredWidth <= 0) {
       return
     }
     const next: number = clampColumnWidth(this.pinchStartW * scale)
-    this.listMode.setWidthFor(ListMode.THUMBNAIL_GRID, next)
     const cols: number = galleryWaterfallColumnCount(
       this.measuredWidth,
       next,
@@ -410,6 +433,41 @@ export struct GalleryPreviewGrid {
     )
     if (cols !== this.pinchStartCols) {
       this.pinchCommitted = true
+      const baseCols: number = this.activeLayoutCols()
+      if (this.layoutCols <= 0) {
+        this.layoutCols = baseCols
+      }
+      const items: EhGalleryImage[] = this.renderedImages()
+      const ids: string[] = items.map((img: EhGalleryImage): string => this.previewTileMotionId(img))
+      const baseRects: Map<string, ThumbnailGridRect> = new Map()
+      const newRects: Map<string, ThumbnailGridRect> = new Map()
+      for (let i: number = 0; i < items.length; i++) {
+        const id: string = ids[i]
+        baseRects.set(id, computeThumbGridRect(i, this.measuredWidth, 0, 0, ThemeConstants.SPACE_SM, baseCols, this.tileLabelH))
+        newRects.set(id, computeThumbGridRect(i, this.measuredWidth, 0, 0, ThemeConstants.SPACE_SM, cols, this.tileLabelH))
+      }
+      const oldTotalH: number = computeThumbGridTotalHeight(items.length, this.measuredWidth, 0, 0, ThemeConstants.SPACE_SM, baseCols, this.tileLabelH)
+      const newTotalH: number = computeThumbGridTotalHeight(items.length, this.measuredWidth, 0, 0, ThemeConstants.SPACE_SM, cols, this.tileLabelH)
+      this.flightContainerH = Math.max(oldTotalH, newTotalH)
+      // Keep declarative layoutCols pinned to baseCols throughout flight so T1#1 has zero
+      // layout jump and zero reverse-scale overshoot; animate (0,0,1,1) -> target delta,
+      // then atomically flip layoutCols + motionEpoch (identity updater) on settle.
+      this.listMode.setWidthFor(ListMode.THUMBNAIL_GRID, next)
+      const runEpoch: number = this.motionEpoch
+      this.thumbMotion.playFromRestToTarget(
+        this.getUIContext(),
+        ids,
+        baseRects,
+        newRects,
+        runEpoch,
+        (): void => {
+          const nextEpoch: number = this.motionEpoch + 1
+          this.layoutCols = 0
+          this.flightContainerH = 0
+          this.motionEpoch = nextEpoch
+          this.thumbMotion.releaseOldEpochs(nextEpoch)
+        },
+      )
       this.getUIContext()
         .getPromptAction()
         .showToast({
@@ -419,37 +477,69 @@ export struct GalleryPreviewGrid {
               : $r('app.string.column_density_fewer'),
           duration: 800,
         })
+    } else if (this.layoutCols <= 0) {
+      this.listMode.setWidthFor(ListMode.THUMBNAIL_GRID, next)
     }
+  }
+
+  private gridCellRect(index: number): ThumbnailGridRect {
+    const w: number = this.measuredWidth > 0 ? this.measuredWidth : 340
+    return computeThumbGridRect(index, w, 0, 0, ThemeConstants.SPACE_SM, this.activeLayoutCols(), this.tileLabelH)
+  }
+
+  private gridContainerHeight(): number {
+    if (this.flightContainerH > 0) {
+      return this.flightContainerH
+    }
+    const w: number = this.measuredWidth > 0 ? this.measuredWidth : 340
+    return computeThumbGridTotalHeight(
+      this.renderedImages().length,
+      w,
+      0,
+      0,
+      ThemeConstants.SPACE_SM,
+      this.activeLayoutCols(),
+      this.tileLabelH,
+    )
   }
 
   @Builder
   gridPeek() {
-    Grid() {
+    Stack({ alignContent: Alignment.TopStart }) {
       ForEach(
         this.renderedImages(),
-        (img: EhGalleryImage) => {
-          GridItem() {
+        (img: EhGalleryImage, index: number) => {
+          Stack({ alignContent: Alignment.TopStart }) {
             PreviewThumbTile({
               image: img,
               reloadToken: this.thumbnailReloadToken,
               loadDuringDetailPush: true,
+              explicitWidth: this.gridCellRect(index).width,
               transitionSourceId: this.transitionSourceId(img),
+              imageScaleMotion: this.thumbMotion.imageModifierFor(this.previewTileMotionId(img), this.motionEpoch),
+              labelShiftMotion: this.thumbMotion.labelModifierFor(this.previewTileMotionId(img), this.motionEpoch),
+              radiusMotion: this.thumbMotion.radiusModifierFor(this.previewTileMotionId(img), this.motionEpoch),
               onTap: () => {
                 this.onOpen(img)
               },
             })
           }
+          .width(this.gridCellRect(index).width)
+          .height(this.gridCellRect(index).height)
+          .position({ x: this.gridCellRect(index).x, y: this.gridCellRect(index).y })
+          .id(this.previewTileMotionId(img))
+          .attributeModifier(this.thumbMotion.modifierFor(this.previewTileMotionId(img), this.motionEpoch))
         },
         (img: EhGalleryImage) => `${img.page}`,
       )
     }
-    .columnsTemplate(this.columnsTemplate())
-    .columnsGap(ThemeConstants.SPACE_SM)
-    .rowsGap(ThemeConstants.SPACE_SM)
     .width('100%')
+    .height(this.gridContainerHeight())
+    .clip(false)
     .gesture(
       PinchGesture({ fingers: 2 })
         .onActionStart(() => {
+          this.pinchStartRawOverride = this.listMode.overrideWidthFor(ListMode.THUMBNAIL_GRID)
           this.pinchStartW = this.effectiveMinWidth()
           this.pinchStartCols = this.currentColumns()
           this.pinchCommitted = false
@@ -460,11 +550,23 @@ export struct GalleryPreviewGrid {
         .onActionEnd(() => {
           ListModeSettings.setColumnWidth(this.ctx(), ListMode.THUMBNAIL_GRID, this.effectiveMinWidth())
           this.pinchCommitted = false
+        })
+        .onActionCancel(() => {
+          const nextEpoch: number = this.motionEpoch + 1
+          this.layoutCols = 0
+          this.flightContainerH = 0
+          this.listMode.setWidthFor(ListMode.THUMBNAIL_GRID, this.pinchStartRawOverride)
+          this.thumbMotion.reset()
+          this.motionEpoch = nextEpoch
+          this.thumbMotion.releaseOldEpochs(nextEpoch)
+          this.pinchCommitted = false
         }),
     )
     .onAreaChange((_oldValue: Area, newValue: Area) => {
       const parsed: number = Number.parseFloat(`${newValue.width}`)
-      this.measuredWidth = parsed > 0 ? parsed : 0
+      if (parsed > 0) {
+        this.measuredWidth = parsed
+      }
     })
   }
 

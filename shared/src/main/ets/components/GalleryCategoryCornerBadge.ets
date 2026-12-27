@@ -1,16 +1,16 @@
 import { EhConstants } from '../constants/EhConstants'
 import { ThemeConstants } from '../theme/ThemeConstants'
 
-const CATEGORY_BADGE_W: number = 36
-const CATEGORY_BADGE_H: number = 28
+export const CATEGORY_BADGE_W: number = 36
+export const CATEGORY_BADGE_H: number = 28
 const CATEGORY_BADGE_TEXT_W: number = 24
 const CATEGORY_BADGE_TEXT_H: number = 12
-const CATEGORY_BADGE_DEFAULT_TEXT_CENTER_X_RATIO: number = 0.58
-const CATEGORY_BADGE_DEFAULT_TEXT_CENTER_Y_RATIO: number = 0.37
+export const CATEGORY_BADGE_DEFAULT_TEXT_CENTER_X_RATIO: number = 0.58
+export const CATEGORY_BADGE_DEFAULT_TEXT_CENTER_Y_RATIO: number = 0.37
 export const CATEGORY_BADGE_COMPACT_TEXT_CENTER_X_RATIO: number = 0.62
 export const CATEGORY_BADGE_COMPACT_TEXT_CENTER_Y_RATIO: number = 0.35
-const CATEGORY_BADGE_TEXT_SIZE: number = 8
-const CATEGORY_BADGE_TEXT_ANGLE: number =
+export const CATEGORY_BADGE_TEXT_SIZE: number = 8
+export const CATEGORY_BADGE_TEXT_ANGLE: number =
   Math.atan(CATEGORY_BADGE_H / CATEGORY_BADGE_W) * 180 / Math.PI
 const CATEGORY_BADGE_OPACITY: number = 0.88
 
@@ -21,6 +21,7 @@ const CATEGORY_BADGE_OPACITY: number = 0.88
 @ComponentV2
 export struct GalleryCategoryCornerBadge {
   @Param category: string = '';
+  @Param topRightRadius: number = ThemeConstants.THUMB_RADIUS;
   @Param translated: string = '';
   @Param textCenterXRatio: number = CATEGORY_BADGE_DEFAULT_TEXT_CENTER_X_RATIO;
   @Param textCenterYRatio: number = CATEGORY_BADGE_DEFAULT_TEXT_CENTER_Y_RATIO;
@@ -54,7 +55,7 @@ export struct GalleryCategoryCornerBadge {
     }
     .width(CATEGORY_BADGE_W)
     .height(CATEGORY_BADGE_H)
-    .borderRadius({ topRight: ThemeConstants.THUMB_RADIUS })
+    .borderRadius({ topRight: this.topRightRadius })
     .clip(true)
   }
 }

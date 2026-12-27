@@ -1,4 +1,7 @@
+import { image } from '@kit.ImageKit'
 import {
+  appMotion,
+  connectMotionSettings,
   appMenuOptions,
   appSheetOptions,
   AppModalScaffold,
@@ -20,6 +23,7 @@ import {
   DownloadGalleryTask,
   DownloadGalleryTaskStatus,
   EhThumbnail,
+  EhGalleryImage,
   GalleryDetailParams,
   ReaderParams,
   ShareUtil,
@@ -38,17 +42,41 @@ import {
   connectDownloadQueue,
   connectDownloadQueueSignal,
   connectDownloadView,
+  isDownloadQueuePageActive,
   connectNavStack,
   selectGalleryDetailFromPeerList,
   connectReaderOverlayNavigation,
+  ReaderThumbnailTransitionCoordinator,
+  ReaderThumbnailTransitionState,
+  connectReaderThumbnailTransition,
   GalleryDetailBackToTopState,
   connectGalleryDetailBackToTop,
+  GalleryListReorderState,
+  connectGalleryListReorder,
+  ReorderRect,
 } from 'shared'
 import { common } from '@kit.AbilityKit'
-import { LoadingDialogV2, SymbolGlyphModifier } from '@kit.ArkUI'
+import { FrameCallback, UIUtils, LoadingDialogV2, SymbolGlyphModifier, UIContext } from '@kit.ArkUI'
 import { DownloadQueueTaskProjection } from '../model/DownloadQueueTaskProjection'
 import { DownloadTaskGroupHeader } from '../components/DownloadTaskGroupHeader'
 import { DownloadActionMenu, DownloadMenuAction } from '../components/DownloadActionMenu'
+
+class DownloadReorderFrame extends FrameCallback {
+  private run: () => void
+  constructor(run: () => void) {
+    super()
+    this.run = run
+  }
+  onFrame(_time: number): void { this.run() }
+}
+
+interface DepartingTask {
+  pixels: image.PixelMap
+  x: number
+  y: number
+  width: number
+  height: number
+}
 
 interface DownloadExportOption {
   format: string
@@ -69,6 +97,7 @@ export struct DownloadQueuePage {
   @Local downloadQueue: DownloadQueueState = connectDownloadQueue();
   @Local downloadQueueSignal: DownloadQueueSignalState = connectDownloadQueueSignal();
   @Local readProgress: GalleryReadProgressState = connectGalleryReadProgress();
+  @Local private readerTransition: ReaderThumbnailTransitionState = connectReaderThumbnailTransition();
   @Local downloadQueueTick: number = 0;
   @Local galleryTaskGroups: DownloadGalleryTask[][] = [[], [], [], []];
   @Local archiverTaskGroups: DownloadArchiverTask[][] = [[], [], [], []];
@@ -93,6 +122,24 @@ export struct DownloadQueuePage {
   private galleryListGlobalY: number = -1
   private archiverListGlobalY: number = -1
   private exportLoadingDialogId: number = -1;
+  // Continuous list reorder motion: a survivor of a queue-data change is moved from its old measured
+  // window position to the new one; a fresh task fades in at its landing spot. Shared coordinator,
+  // so it uses the same stagger/speed profile and settle window as every other gallery list.
+  private listReorder: GalleryListReorderState = connectGalleryListReorder();
+  // Rolling snapshot of every mounted task row's window position, keyed by the stable action key.
+  // Refreshed when scrolling rests and after each reorder, so it is the "before" geometry next time.
+  private reorderBaseline: Map<string, ReorderRect> = new Map<string, ReorderRect>();
+  // Visible-row order signature of each view, last time the projection was rebuilt. Progress ticks
+  // rewrite the projection constantly; only a real order/member change bumps the reorder version.
+  private galleryReorderSignature: string = '';
+  private archiverReorderSignature: string = '';
+  @Local private reorderPopulationVersion: number = 0;
+  // Latest scheduled reorder wins: a newer population change supersedes an older pending tick so one
+  // data change never plays the same movement twice.
+  private reorderSeq: number = 0;
+  // True while a group's fold/unfold transaction is animating rows; a queue tick during that window
+  // must not start a second (data-change) reorder on top of it.
+  private foldTransitioning: boolean = false;
 
   @Monitor('downloadView.selectionMode')
   private onSelectionModeChanged(): void {
@@ -376,15 +423,34 @@ export struct DownloadQueuePage {
     return error.message.length > 0 ? `${base}: ${error.message}` : base
   }
 
+  private projectionTimer: number = -1
+  private removalOrigin?: Map<string, ReorderRect>
+  private removalKey: string = ''
+
+  private captureRemoval(key: string): void {
+    this.removalKey = key
+    this.removalOrigin = this.measureVisibleTasks(this.downloadView.viewType)
+  }
+
+  // R84: ArkUI rejects flushUIUpdates in @Monitor. Keep the old rows mounted
+  // until capture, publish and destination measurement can run together.
+  private scheduleProjection(): void {
+    if (this.projectionTimer !== -1) return
+    this.projectionTimer = setTimeout(() => {
+      this.projectionTimer = -1
+      this.rebuildTaskProjection()
+    }, 0)
+  }
+
   @Monitor('downloadQueueSignal.version')
   private onDownloadQueueChanged(): void {
-    this.rebuildTaskProjection()
+    this.scheduleProjection()
     this.downloadQueueTick = this.downloadQueueTick + 1
   }
 
   @Monitor('downloadView.searchText', 'downloadView.sortMode')
   private onDownloadViewFilterChanged(): void {
-    this.rebuildTaskProjection()
+    this.scheduleProjection()
   }
 
   aboutToAppear(): void {
@@ -395,6 +461,18 @@ export struct DownloadQueuePage {
 
   @Monitor('downloadView.viewType')
   private onDownloadViewTypeChanged(): void {
+    this.removalOrigin = undefined
+    this.releaseDeparture()
+    // Switching between gallery/archiver is a swipe, not a data change: the new view's measured
+    // geometry becomes its baseline once the swipe has settled; no reorder is started for the switch.
+    this.reorderSeq = this.reorderSeq + 1
+    const token: number = this.reorderSeq
+    this.reorderBaseline = new Map<string, ReorderRect>()
+    setTimeout(() => {
+      if (token === this.reorderSeq) {
+        this.refreshReorderBaseline()
+      }
+    }, ThemeConstants.ANIM_DURATION + 80)
     this.exitSelection()
     this.publishSelection()
     const target: number = this.selectedIndex()
@@ -437,6 +515,66 @@ export struct DownloadQueuePage {
     this.syncPinnedTaskGroup(this.downloadView.viewType)
   }
 
+  @Local private departing: DepartingTask[] = []
+  @Local private departureOpacity: number = 1
+  @Local private emptyOpacity: number = 1
+  private departureSerial: number = 0
+
+  private releaseDeparture(): void {
+    this.departureSerial++
+    const old = this.departing
+    this.departing = []
+    this.emptyOpacity = 1
+    this.departureOpacity = 1
+    old.forEach((item: DepartingTask): void => { item.pixels.release().catch(() => {}) })
+  }
+
+  aboutToDisappear(): void {
+    this.removalOrigin = undefined
+    if (this.projectionTimer !== -1) clearTimeout(this.projectionTimer)
+    this.projectionTimer = -1
+    this.releaseDeparture()
+  }
+
+  // The model has already committed the removal. Keep only the old painted
+  // rows, under the live list, never a second interactive task or a file URL.
+  private retainDepartures(view: string, prior: string[], next: string[]): void {
+    if (connectMotionSettings().layoutMotion === 'off') return
+    const ui = this.getUIContext()
+    const layers: DepartingTask[] = []
+    const keep = new Set<string>(next)
+    for (const key of prior) {
+      if (keep.has(key)) continue
+      try {
+        const id = this.reorderItemId(view, key)
+        const root = ui.getComponentUtils().getRectangleById('nexte-download-queue-root')
+        const row = ui.getComponentUtils().getRectangleById(id)
+        const y = row.windowOffset.y - root.windowOffset.y
+        if (row.size.width <= 0 || row.size.height <= 0 || y + row.size.height <= 0 || y >= root.size.height) continue
+        const pixels = ui.getComponentSnapshot().getSync(id, { waitUntilRenderFinished: true })
+        layers.push({ pixels, x: ui.px2vp(row.windowOffset.x - root.windowOffset.x),
+          y: ui.px2vp(y), width: ui.px2vp(row.size.width), height: ui.px2vp(row.size.height) })
+      } catch (_) {
+        // Virtualized rows outside the laid-out window have no surface.
+      }
+    }
+    this.releaseDeparture()
+    if (!layers.length) return
+    const serial = this.departureSerial
+    this.departing = layers
+    if (!next.length) this.emptyOpacity = 0
+    ui.postFrameCallback(new DownloadReorderFrame((): void => {
+      if (serial !== this.departureSerial) return
+      ui.animateTo({ duration: appMotion().duration(90), curve: Curve.EaseOut,
+        onFinish: (): void => {
+          if (serial === this.departureSerial) this.releaseDeparture()
+        } }, (): void => {
+        this.departureOpacity = 0
+        this.emptyOpacity = 1
+      })
+    }))
+  }
+
   private rebuildTaskProjection(): void {
     const projection: DownloadQueueTaskProjection = DownloadQueueTaskProjection.build(
       this.downloadQueue.galleryTasks,
@@ -444,12 +582,220 @@ export struct DownloadQueuePage {
       this.downloadView.searchText,
       this.downloadView.sortMode,
     )
-    this.galleryTaskGroups = projection.galleryGroups
-    this.archiverTaskGroups = projection.archiverGroups
-    this.galleryVisibleTaskCount = projection.galleryVisibleCount
-    this.archiverVisibleTaskCount = projection.archiverVisibleCount
+    const view = this.downloadView.viewType
+    const prior = !this.foldTransitioning && isDownloadQueuePageActive() &&
+      connectMotionSettings().layoutMotion !== 'off' ? this.visibleReorderKeys(view) : []
+    const next = this.visibleReorderKeys(view, projection)
+    const changed = prior.length > 0 && (next.length !== prior.length ||
+      prior.some((key: string, index: number): boolean => key !== next[index]))
+    const before = changed ? this.measureVisibleTasks(view) : new Map<string, ReorderRect>()
+    // The storage layer may have invalidated a row before notifying us.
+    // Keep the pre-delete geometry for that removal only; a later scroll wins.
+    if (changed && this.removalOrigin) {
+      if (prior.includes(this.removalKey) && !next.includes(this.removalKey)) {
+        this.removalOrigin.forEach((rect: ReorderRect, key: string) => {
+          if (!before.has(key)) before.set(key, rect)
+        })
+      }
+      this.removalOrigin = undefined
+    }
+    if (before.size) this.retainDepartures(view, prior, next)
+    const publish = (): void => {
+      this.galleryTaskGroups = projection.galleryGroups
+      this.archiverTaskGroups = projection.archiverGroups
+      this.galleryVisibleTaskCount = projection.galleryVisibleCount
+      this.archiverVisibleTaskCount = projection.archiverVisibleCount
+    }
+    // Folded groups and headers invalidate flat slot estimates.
+    if (before.size && next.length) {
+      // A V2 flush alone may still report the old native ListItemGroup
+      // positions (R85). Commit layout before sampling the destination,
+      // then commit the inverse offset before the first painted frame.
+      this.getUIContext().animateTo({ duration: 0 }, (): void => {
+        UIUtils.applySync(publish)
+        UIUtils.flushUIUpdates()
+      })
+    } else {
+      publish()
+    }
     this.publishSelection()
-    this.syncPinnedTaskGroup(this.downloadView.viewType)
+    this.syncPinnedTaskGroup(view)
+    let staged = false
+    if (before.size && next.length) {
+      this.getUIContext().animateTo({ duration: 0 }, (): void => {
+        staged = this.stageProjection(next, before, view)
+      })
+    }
+    if (before.size && (!next.length || staged)) {
+      this.syncReorderSignatures()
+    } else {
+      this.observeReorderPopulation()
+    }
+  }
+
+  private stageProjection(keys: string[], before: Map<string, ReorderRect>, view: string): boolean {
+    const after = this.measureVisibleTasks(view)
+    if (!after.size) return false
+    const ui = this.getUIContext()
+    this.reorderSeq++
+    const token = this.reorderSeq
+    let start: () => void = (): void => {}
+    const ranks = this.taskRanks(keys)
+    start = this.listReorder.prepare(ui, before, after, (key: string): number => ranks.get(key) ?? 0,
+      undefined, (cancel: () => void): () => void => {
+        let queued = false
+        return (): void => {
+          if (queued) return
+          queued = true
+          ui.postFrameCallback(new DownloadReorderFrame((): void => {
+            if (token === this.reorderSeq && this.downloadView.viewType === view &&
+              !this.foldTransitioning && isDownloadQueuePageActive()) start()
+            else cancel()
+          }))
+        }
+      })
+    this.reorderBaseline = after
+    return true
+  }
+
+  // Keep the inline header through the last task's exit. Surviving
+  // headers move with the first row, without adding a stagger step.
+  private headerKey(view: string, group: number): string {
+    return `header:${view}:${group}`
+  }
+
+  private taskRanks(keys: string[]): Map<string, number> {
+    const ranks = new Map<string, number>()
+    let rank = 0
+    for (const key of keys) {
+      ranks.set(key, rank)
+      if (!key.startsWith('header:')) rank++
+    }
+    return ranks
+  }
+
+  private visibleReorderKeys(viewType: string, projection?: DownloadQueueTaskProjection): string[] {
+    const gallery = projection ? projection.galleryGroups : this.galleryTaskGroups
+    const archive = projection ? projection.archiverGroups : this.archiverTaskGroups
+    const keys: string[] = []
+    if (viewType === DownloadViewType.ARCHIVER) {
+      for (let group: number = 0; group < archive.length; group++) {
+        if (archive[group].length > 0) keys.push(this.headerKey(viewType, group))
+        if (this.downloadView.groupFolded(viewType, group)) {
+          continue
+        }
+        archive[group].forEach((task: DownloadArchiverTask) => {
+          keys.push(this.archiverActionKey(task))
+        })
+      }
+      return keys
+    }
+    for (let group: number = 0; group < gallery.length; group++) {
+      if (gallery[group].length > 0) keys.push(this.headerKey(viewType, group))
+      if (this.downloadView.groupFolded(viewType, group)) {
+        continue
+      }
+      gallery[group].forEach((task: DownloadGalleryTask) => {
+        keys.push(this.galleryActionKey(task))
+      })
+    }
+    return keys
+  }
+
+  // A projection rebuild happens on every queue tick (progress included). Only an actual visible
+  // order/member change bumps the reorder version; progress, sort-free rebuilds and identical
+  // projections leave the rows untouched so they never replay an entrance.
+  private observeReorderPopulation(): void {
+    const gallerySig: string = this.visibleReorderKeys(DownloadViewType.GALLERY).join('|')
+    const archiverSig: string = this.visibleReorderKeys(DownloadViewType.ARCHIVER).join('|')
+    const changed: boolean =
+      gallerySig !== this.galleryReorderSignature || archiverSig !== this.archiverReorderSignature
+    this.galleryReorderSignature = gallerySig
+    this.archiverReorderSignature = archiverSig
+    // While a fold/unfold animation is moving rows, a tick must not start its own reorder: the
+    // signature is simply brought up to date and the settle handler re-baselines.
+    if (changed && !this.foldTransitioning) {
+      this.reorderPopulationVersion = this.reorderPopulationVersion + 1
+    }
+  }
+
+  // Re-read the visible-order signatures without animating; used after the fold animation settles so
+  // a later queue tick does not treat the fold as a population change.
+  private syncReorderSignatures(): void {
+    this.galleryReorderSignature = this.visibleReorderKeys(DownloadViewType.GALLERY).join('|')
+    this.archiverReorderSignature = this.visibleReorderKeys(DownloadViewType.ARCHIVER).join('|')
+  }
+
+  private reorderItemId(viewType: string, key: string): string {
+    return `download-${viewType}-reorder-${key}`
+  }
+
+  private measureVisibleTasks(viewType: string): Map<string, ReorderRect> {
+    const out: Map<string, ReorderRect> = new Map<string, ReorderRect>()
+    const keys: string[] = this.visibleReorderKeys(viewType)
+    const ui: UIContext = this.getUIContext()
+    for (let i: number = 0; i < keys.length; i++) {
+      const key: string = keys[i]
+      try {
+        const info = ui.getComponentUtils().getRectangleById(this.reorderItemId(viewType, key))
+        const width: number = ui.px2vp(info.size.width)
+        const height: number = ui.px2vp(info.size.height)
+        if (width <= 0 || height <= 0) {
+          continue
+        }
+        out.set(key, {
+          x: ui.px2vp(info.windowOffset.x),
+          y: ui.px2vp(info.windowOffset.y),
+        })
+      } catch (_error) {
+        // Not mounted (virtualized off-screen / folded). Skip; it has no measurable origin.
+      }
+    }
+    return out
+  }
+
+  private refreshReorderBaseline(): void {
+    if (!isDownloadQueuePageActive()) {
+      return
+    }
+    const viewType: string = this.downloadView.viewType
+    this.reorderBaseline = this.measureVisibleTasks(viewType)
+  }
+
+  // Compare the geometry stored before the data change with the freshly laid-out geometry: survivors
+  // spring from their old spot to the new one, fresh tasks fade in at their landing spot. Deferred
+  // one tick so the new layout has been measured. A first population (no baseline) fades nothing in.
+  private scheduleReorder(): void {
+    const before: Map<string, ReorderRect> = this.reorderBaseline
+    this.reorderSeq = this.reorderSeq + 1
+    const seq: number = this.reorderSeq
+    setTimeout(() => {
+      if (seq !== this.reorderSeq) {
+        return
+      }
+      if (this.foldTransitioning) {
+        return
+      }
+      if (!isDownloadQueuePageActive()) {
+        return
+      }
+      const viewType: string = this.downloadView.viewType
+      const after: Map<string, ReorderRect> = this.measureVisibleTasks(viewType)
+      if (before.size > 0 && after.size > 0) {
+        const order = this.taskRanks(this.visibleReorderKeys(viewType))
+        const rankOf = (key: string): number => {
+          const r: number | undefined = order.get(key)
+          return r === undefined ? 0 : r
+        }
+        this.listReorder.apply(this.getUIContext(), before, after, rankOf)
+      }
+      this.reorderBaseline = after
+    }, 0)
+  }
+
+  @Monitor('reorderPopulationVersion')
+  private onReorderPopulationChanged(): void {
+    this.scheduleReorder()
   }
 
   private visibleGroupIds(viewType: string): number[] {
@@ -462,8 +808,13 @@ export struct DownloadQueuePage {
     return groups
   }
 
-  private onQueueDidScroll(viewType: string, _offset: number): void {
+  private onQueueDidScroll(viewType: string, _offset: number, state: ScrollState): void {
     this.syncPinnedTaskGroup(viewType)
+    // Refresh the "before" geometry once the active queue rests, so the next data change measures
+    // from current window positions. Idle only; never per-frame work.
+    if (state === ScrollState.Idle && viewType === this.downloadView.viewType) {
+      this.refreshReorderBaseline()
+    }
   }
 
   private onQueueListArea(viewType: string, area: Area): void {
@@ -808,9 +1159,11 @@ export struct DownloadQueuePage {
   }
 
   private async removeTask(task: DownloadGalleryTask): Promise<void> {
+    this.captureRemoval(this.galleryActionKey(task))
     try {
       await DownloadQueueSettings.removeGallery(this.ctx(), task.gid, task.token, task.preferOriginal)
     } catch (error) {
+      this.removalOrigin = undefined
       DiagnosticLogger.warn(
         'download',
         'download_gallery_remove_failed',
@@ -822,9 +1175,11 @@ export struct DownloadQueuePage {
   }
 
   private async removeArchiverTask(task: DownloadArchiverTask): Promise<void> {
+    this.captureRemoval(this.archiverActionKey(task))
     try {
       await DownloadQueueSettings.removeArchiver(this.ctx(), task.tag)
     } catch (error) {
+      this.removalOrigin = undefined
       DiagnosticLogger.warn(
         'download',
         'download_archiver_remove_failed',
@@ -1354,7 +1709,25 @@ export struct DownloadQueuePage {
       'gallery_open_local_reader',
       `gid=${task.gid} images=${params.fileCount} index=${params.index} sourceHash=${DiagnosticLogger.ownerHash(params.source.sourceKey)}`,
     )
-    connectReaderOverlayNavigation().open(params)
+    const sourceId: string = `download-task-reader-${task.gid}`
+    const entryImage: EhGalleryImage = params.seedImages.length > index
+      ? params.seedImages[index] : new EhGalleryImage(index + 1)
+    ReaderThumbnailTransitionCoordinator.openDirect(
+      this.getUIContext(),
+      sourceId,
+      '',
+      ReaderThumbnailTransitionCoordinator.DIRECT_KIND_CARD,
+      Color.Transparent,
+      ThemeConstants.DOWNLOAD_TASK_COVER_RADIUS,
+      0,
+      task.gid,
+      index,
+      entryImage,
+      params,
+      (animated: boolean): void => {
+        connectReaderOverlayNavigation().open(params, animated)
+      },
+    )
   }
 
   private async openArchiverTask(task: DownloadArchiverTask): Promise<void> {
@@ -1376,7 +1749,25 @@ export struct DownloadQueuePage {
         'archiver_open_local_reader',
         `gid=${task.gid} tagHash=${DiagnosticLogger.ownerHash(task.tag)} images=${params.fileCount} index=${params.index} sourceHash=${DiagnosticLogger.ownerHash(params.source.sourceKey)}`,
       )
-      connectReaderOverlayNavigation().open(params)
+      const sourceId: string = `download-archiver-reader-${task.gid}`
+      const entryImage: EhGalleryImage = params.seedImages.length > params.index
+        ? params.seedImages[params.index] : new EhGalleryImage(params.index + 1)
+      ReaderThumbnailTransitionCoordinator.openDirect(
+        this.getUIContext(),
+        sourceId,
+        '',
+        ReaderThumbnailTransitionCoordinator.DIRECT_KIND_CARD,
+        Color.Transparent,
+        ThemeConstants.DOWNLOAD_TASK_COVER_RADIUS,
+        0,
+        task.gid,
+        params.index,
+        entryImage,
+        params,
+        (animated: boolean): void => {
+          connectReaderOverlayNavigation().open(params, animated)
+        },
+      )
     } catch (error) {
       this.getUIContext().getPromptAction().showToast({ message: (error as Error).message })
     } finally {
@@ -1429,6 +1820,8 @@ export struct DownloadQueuePage {
                 this.DownloadGalleryTaskCard(task)
               }
               .clip(false)
+              .id(this.reorderItemId(DownloadViewType.GALLERY, this.galleryActionKey(task)))
+              .attributeModifier(this.listReorder.modifierFor(this.galleryActionKey(task)))
             },
             (task: DownloadGalleryTask) => this.galleryRenderKey(task),
           )
@@ -1461,6 +1854,8 @@ export struct DownloadQueuePage {
                 this.DownloadArchiverTaskCard(task)
               }
               .clip(false)
+              .id(this.reorderItemId(DownloadViewType.ARCHIVER, this.archiverActionKey(task)))
+              .attributeModifier(this.listReorder.modifierFor(this.archiverActionKey(task)))
             },
             (task: DownloadArchiverTask) => this.archiverRenderKey(task),
           )
@@ -1482,13 +1877,34 @@ export struct DownloadQueuePage {
       group: group,
       count: this.groupVisibleCount(group, viewType),
       viewType: viewType,
+      onFoldStart: (): void => {
+        // Hold off any data-change reorder while the fold/unfold transaction moves rows.
+        this.foldTransitioning = true
+      },
+      onFoldSettled: (): void => {
+        // Fold/unfold re-lays the rows without a reorder; capture the settled positions as the
+        // baseline (and refresh the visible-order signature) so a later queue change measures from
+        // what is actually on screen and the fold itself is not treated as a population change.
+        this.foldTransitioning = false
+        this.syncReorderSignatures()
+        this.refreshReorderBaseline()
+      },
     })
+    .id(this.reorderItemId(viewType, this.headerKey(viewType, group)))
+    .attributeModifier(this.listReorder.modifierFor(this.headerKey(viewType, group)))
   }
 
   @Builder
   private DownloadGalleryTaskCard(task: DownloadGalleryTask) {
     Row({ space: ThemeConstants.SPACE_MD }) {
-      this.GalleryTaskCover(task)
+      Stack() {
+        this.GalleryTaskCover(task)
+      }
+      .width(ThemeConstants.DOWNLOAD_TASK_COVER_WIDTH)
+      .height(ThemeConstants.DOWNLOAD_TASK_COVER_HEIGHT)
+      .id(`download-task-reader-${task.gid}`)
+      .visibility(this.readerTransition.sourceHidden(`download-task-reader-${task.gid}`) ?
+        Visibility.Hidden : Visibility.Visible)
       Column({ space: ThemeConstants.SPACE_XS }) {
         Text(task.displayTitle())
           .fontSize(ThemeConstants.FONT_SIZE_BODY)
@@ -1541,7 +1957,7 @@ export struct DownloadQueuePage {
     .borderRadius(ThemeConstants.DOWNLOAD_TASK_CARD_RADIUS)
     .backgroundColor($r('app.color.card_background'))
     .alignItems(VerticalAlign.Top)
-    .id(`download-task-reader-${task.gid}`)
+
   }
 
   @Builder
@@ -1586,7 +2002,14 @@ export struct DownloadQueuePage {
   @Builder
   private DownloadArchiverTaskCard(task: DownloadArchiverTask) {
     Row({ space: ThemeConstants.SPACE_MD }) {
-      this.ArchiverTaskCover(task)
+      Stack() {
+        this.ArchiverTaskCover(task)
+      }
+      .width(ThemeConstants.DOWNLOAD_TASK_COVER_WIDTH)
+      .height(ThemeConstants.DOWNLOAD_TASK_COVER_HEIGHT)
+      .id(`download-archiver-reader-${task.gid}`)
+      .visibility(this.readerTransition.sourceHidden(`download-archiver-reader-${task.gid}`) ?
+        Visibility.Hidden : Visibility.Visible)
       Column({ space: ThemeConstants.SPACE_XS }) {
         Text(task.displayTitle())
           .fontSize(ThemeConstants.FONT_SIZE_BODY)
@@ -1632,6 +2055,7 @@ export struct DownloadQueuePage {
     .borderRadius(ThemeConstants.DOWNLOAD_TASK_CARD_RADIUS)
     .backgroundColor($r('app.color.card_background'))
     .alignItems(VerticalAlign.Top)
+
   }
 
   @Builder
@@ -2077,7 +2501,7 @@ export struct DownloadQueuePage {
         backToTop: this.galleryDetailBackToTop.primaryEnabled(),
         bottomPadding: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
         onDidScroll: (offset: number, state: ScrollState) => {
-          this.onQueueDidScroll(viewType, offset)
+          this.onQueueDidScroll(viewType, offset, state)
           if (viewType === this.downloadView.viewType && this.onDidScroll) {
             this.onDidScroll(offset, state)
           }
@@ -2105,6 +2529,7 @@ export struct DownloadQueuePage {
           ListItem() {
             this.EmptyQueueSection(viewType)
           }
+          .opacity(viewType === this.downloadView.viewType ? this.emptyOpacity : 1)
         }
       }
     }
@@ -2114,6 +2539,15 @@ export struct DownloadQueuePage {
 
   build() {
     Stack({ alignContent: Alignment.TopEnd }) {
+      ForEach(this.departing, (item: DepartingTask) => {
+        Image(item.pixels)
+          .syncLoad(true)
+          .width(item.width)
+          .height(item.height)
+          .position({ x: item.x, y: item.y })
+          .opacity(this.departureOpacity)
+          .hitTestBehavior(HitTestMode.None)
+      })
       Swiper(this.swiperController) {
         this.QueuePage(DownloadViewType.GALLERY, this.galleryScroller)
         this.QueuePage(DownloadViewType.ARCHIVER, this.archiverScroller)

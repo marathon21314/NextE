@@ -109,13 +109,63 @@ export {
   LLM_SOURCE_TYPE_OPENAI_COMPATIBLE,
   LlmConsumerBinding,
   LlmSourceCapabilities,
+  LlmSourceConnection,
   LlmSourceProfile,
   LlmSourceResolution,
+  allowsKeylessLlmSource,
   generateLlmSourceProfileId,
   isLlmReasoningEffort,
   supportsCommentTranslation,
   supportsMangaTranslation,
 } from './model/LlmSourceProfile'
+export {
+  LLM_PROVIDER_PRESETS,
+  LlmProviderPreset,
+  findLlmProviderPreset,
+} from './model/LlmProviderPresets'
+export {
+  LlmModelRoutes,
+  LlmRouteEntry,
+  RouteEntry,
+  RouteHint,
+} from './model/LlmModelRoutes'
+export {
+  COMMAND_CODE_BASE_URL,
+  OPENAI_DEFAULT_BASE_URL,
+  OPENCODE_GO_BASE_URL,
+  applyOpenAiSessionHeader,
+  resolveOpenAiEndpoint,
+  useResponses,
+} from './network/OpenAiEndpoint'
+export {
+  NetworkProbe,
+  ProbeRequest,
+  ProbeResponse,
+  ProbeTransport,
+  probeHttpError,
+} from './services/LlmProbeTransport'
+export {
+  AccountStatus,
+  LlmQuota,
+  QuotaLine,
+  accountError,
+  credentialPath,
+  parseQuota,
+  quotaUsedPercent,
+} from './services/LlmQuota'
+export { LlmQuotaCache, QuotaSnapshot } from './services/LlmQuotaCache'
+export { CheckReceipt, LlmCheckHistory } from './services/LlmCheckHistory'
+export { LlmConnectionCheck } from './services/LlmConnectionCheck'
+export { ModelProviderUsage } from './components/ModelProviderUsage'
+export {
+  normalizeQuotaErrorCode,
+  quotaCachedErrorPrefix,
+  quotaErrorFullKey,
+  quotaResetText,
+  quotaTimestampText,
+} from './components/ModelProviderTime'
+export { appDateTime, appTime } from './i18n/AppDateTime'
+export { digestHex, sha256Hex } from './utils/Sha256'
 export {
   TEXT_TRANSLATION_CONTENT_COMMENT,
   TEXT_TRANSLATION_CONTENT_GALLERY_TITLE,
@@ -167,6 +217,8 @@ export {
   immersiveMaterialType,
 } from './components/ImmersiveTitleBar'
 export { EhWebView } from './components/EhWebView'
+export { GalleryFeedCanvas } from './components/GalleryFeedCanvas'
+export { GalleryFeedCard, GalleryFeedLayout } from './components/GalleryFeedCard'
 export { GalleryCard } from './components/GalleryCard'
 export { GalleryDetailTransitionSourceSlot } from './components/GalleryDetailTransitionSourceSlot'
 export { PageLoadingState, PageErrorState, CardEmptyState } from './components/PageState'
@@ -178,6 +230,7 @@ export { PullRefreshWaterFlowScaffold } from './components/PullRefreshWaterFlowS
 export { GalleryGridCard, galleryGridReuseId } from './components/GalleryGridCard'
 export {
   GalleryWaterfallCard,
+  GalleryWaterfallMeta,
   galleryWaterfallReuseId,
   galleryWaterfallCompactReuseId,
 } from './components/GalleryWaterfallCard'
@@ -461,57 +514,38 @@ export {
   ToriiCreditsSnapshot,
 } from './services/ToriiCreditsService'
 export {
-  MANGA_TRANSLATOR_UI_BACKEND_ID,
-  MANGA_TRANSLATOR_UI_AUTH_CHECK_PATH,
-  MANGA_TRANSLATOR_UI_AUTH_LOGIN_PATH,
-  MANGA_TRANSLATOR_UI_DETECTION_BALANCED,
-  MANGA_TRANSLATOR_UI_DETECTION_HIGH_RECALL,
-  MANGA_TRANSLATOR_UI_EXPORT_JSON_ENTRY,
-  MANGA_TRANSLATOR_UI_EXPORT_PATH,
-  MANGA_TRANSLATOR_UI_EXPORT_TEXT_ENTRY,
-  MANGA_TRANSLATOR_UI_IMPORT_PATH,
-  MANGA_TRANSLATOR_UI_INPAINTER_FAST,
-  MANGA_TRANSLATOR_UI_INPAINTER_QUALITY,
-  MANGA_TRANSLATOR_UI_NON_JAPANESE_CONFIG_JSON,
-  MANGA_TRANSLATOR_UI_NON_JAPANESE_PROFILE_ID,
-  MANGA_TRANSLATOR_UI_PROFILE_ID,
-  MANGA_TRANSLATOR_UI_PROTOCOL_REVISION,
-  MANGA_TRANSLATOR_UI_UPSTREAM_COMMIT,
-  MANGA_TRANSLATOR_UI_UPSTREAM_TAG,
-  MANGA_TRANSLATOR_UI_VISUAL_ONLY_CONFIG_JSON,
-  MangaTranslatorUiSidecarProfileCatalog,
-  MangaTranslatorUiSidecarProtocol,
-} from './services/MangaTranslatorUiSidecarProtocol'
+  COMIC_VISUAL_ROUTE_KOHARU,
+  KoharuServerEndpoint,
+} from './settings/KoharuServerEndpoint'
 export {
-  MangaTranslatorUiExportFiles,
-  MangaTranslatorUiSidecarArchive,
-} from './services/MangaTranslatorUiSidecarArchive'
+  ComicTranslationConfiguration,
+  ComicTranslationConfigurationSecrets,
+  ComicTranslationConfigurations,
+  ComicTranslationConfigurationsSnapshot,
+  DEFAULT_COMIC_CONFIGURATION_ID,
+  MAX_COMIC_TRANSLATION_CONFIGURATION_NAME,
+  MAX_COMIC_TRANSLATION_CONFIGURATIONS,
+} from './settings/ComicTranslationConfigurations'
 export {
-  DefaultMangaTranslatorUiSidecarTransport,
-  MangaTranslatorUiSidecarBackend,
-  MangaTranslatorUiSidecarConfig,
-  MangaTranslatorUiSidecarTransport,
-  MangaTranslatorUiSidecarTransportRequest,
-  MangaTranslatorUiSidecarTransportResponse,
-} from './services/MangaTranslatorUiSidecarBackend'
+  KOHARU_RENDER_PROFILE_ID,
+  KoharuWholePageRenderBackend,
+} from './services/KoharuWholePageRenderBackend'
 export {
-  DefaultMangaTranslatorUiSidecarConnectionTransport,
-  MangaTranslatorUiSidecarConnectionResult,
-  MangaTranslatorUiSidecarConnectionService,
-  MangaTranslatorUiSidecarConnectionTransport,
-} from './services/MangaTranslatorUiSidecarConnectionService'
+  MANGA_TRANSLATOR_UI_WHOLE_PAGE_PROFILE,
+  MangaTranslatorUiWholePageBackend,
+} from './services/MangaTranslatorUiWholePageBackend'
 export {
-  DefaultMangaTranslatorUiSidecarSessionProvider,
-  DefaultMangaTranslatorUiSidecarSessionTransport,
+  DefaultMangaTranslatorUiSessionProvider,
+  DefaultMangaTranslatorUiSessionTransport,
   MangaTranslatorUiSessionRequest,
-  MangaTranslatorUiSidecarSessionProvider,
-  MangaTranslatorUiSidecarSessionService,
-  MangaTranslatorUiSidecarSessionTransport,
-} from './services/MangaTranslatorUiSidecarSessionService'
+  MangaTranslatorUiSessionProvider,
+  MangaTranslatorUiSessionService,
+  MangaTranslatorUiSessionTransport,
+} from './services/MangaTranslatorUiSessionService'
 export {
-  MangaRenderingServiceCredential,
-  MangaRenderingServiceSecretStore,
-} from './services/MangaRenderingServiceSecretStore'
+  MangaTranslatorUiAccount,
+  MangaTranslatorUiAccountStore,
+} from './settings/MangaTranslatorUiAccountStore'
 export {
   CodexOAuthHttpTransport,
   DefaultCodexOAuthHttpTransport,
@@ -532,6 +566,7 @@ export {
   CodexUsageHttpTransport,
   CodexUsageSnapshot,
   CodexUsageWindow,
+  CodexUsageHttpError,
   ComicTranslationCodexUsageService,
   DefaultCodexUsageHttpTransport,
 } from './services/ComicTranslationCodexUsageService'
@@ -805,6 +840,11 @@ export {
   MangaRenderingServiceSettingsSnapshot,
 } from './settings/MangaRenderingServiceSettings'
 export {
+  COMIC_TRANSLATION_DEFAULT_SOURCE_LANGUAGE,
+  COMIC_TRANSLATION_DEFAULT_TARGET_LANGUAGE,
+  COMIC_TRANSLATION_LANGUAGE_AUTO,
+  COMIC_TRANSLATION_SOURCE_LANGUAGES,
+  COMIC_TRANSLATION_TARGET_LANGUAGES,
   COMIC_VISUAL_ROUTE_LOCAL,
   COMIC_VISUAL_ROUTE_SELF_HOSTED,
   COMIC_VISUAL_ROUTE_TORII,
@@ -813,6 +853,8 @@ export {
   TORII_FONT_NOTO,
   TORII_FONT_WILDWORDS,
   TORII_MODEL_CATALOG_REVIEWED_AT,
+  ComicTranslationLanguageSettings,
+  ComicTranslationLanguages,
   ComicVisualProviderSettings,
   ComicVisualProviderSettingsSnapshot,
   ToriiFontCatalog,
@@ -947,6 +989,8 @@ export {
 } from './state/GalleryDetailBackToTopState'
 export {
   GalleryDetailTransitionPhase,
+  GalleryHeadingFlight,
+  GalleryHeadingRun,
   GalleryDetailTransitionState,
   connectGalleryDetailTransition,
 } from './state/GalleryDetailTransitionState'
@@ -988,6 +1032,71 @@ export { ReaderTrialEntryProbe, ReaderTrialEntryFacts } from './navigation/Reade
 export { UserTagStore } from './state/UserTagStore'
 export { UserTagSignal, connectUserTagSignal } from './state/UserTagSignal'
 export { ListMode, ListModeState, connectListMode } from './state/ListModeState'
+export {
+  AnimationSpeed,
+  LayoutMotionMode,
+  MOTION_STAGGER_MAX_RANK,
+  MOTION_STAGGER_STEP_MS,
+  MotionSettingsState,
+  AppMotionProfile,
+  MotionPolicy,
+  appMotion,
+  connectMotionSettings,
+  normalizedAnimationSpeed,
+  normalizedLayoutMotion,
+} from './state/MotionSettings'
+export {
+  GalleryListReorderState,
+  ReorderPoseState,
+  ReorderPoseModifier,
+  ReorderRect,
+  ReorderPlan,
+  planReorder,
+  connectGalleryListReorder,
+} from './state/GalleryListReorderState'
+export {
+  GalleryBox,
+  GalleryLayoutItem,
+  GalleryLayoutMotionMode,
+  GalleryLayoutViewport,
+  GalleryPose,
+  GalleryCardStep,
+  GalleryMotionStep,
+  GalleryMotionPlan,
+  GalleryMotionSink,
+  GalleryLayoutMotionController,
+  galleryMeasuredBox,
+  galleryReadParts,
+  galleryVisibleItems,
+  galleryRadiusScale,
+  galleryPose,
+  galleryRestPose,
+  galleryCardStep,
+  planGalleryMotion,
+  GalleryLayoutOwner,
+  GALLERY_LAYOUT_ROOT_TAB_NONE,
+  GALLERY_LAYOUT_ROOT_TAB_HOME,
+  GALLERY_LAYOUT_ROOT_TAB_FAVORITES,
+  GALLERY_LAYOUT_ROOT_TAB_TOPLIST,
+  galleryLayoutRootTabVisible,
+  setActiveGalleryLayoutOwner,
+  activeGalleryLayoutOwner,
+  galleryLayoutOwnsMotion,
+  GalleryViewportAdapter,
+  GalleryLayoutHost,
+  bindGalleryLayoutHost,
+  unbindGalleryLayoutHost,
+  activeGalleryLayoutHost,
+  runGalleryLayoutChange,
+  GalleryPinchColumnRequest,
+  runGalleryPinchColumnChange,
+} from './state/GalleryLayoutMotion'
+export {
+  GalleryLayoutMotionSink,
+  GalleryLayoutHostAdapter,
+  galleryLayoutPartNodeId,
+  revealGalleryLayoutItems,
+} from './state/GalleryLayoutHostAdapter'
 export { GalleryTitleState, connectGalleryTitle } from './state/GalleryTitleState'
 export {
   ReadMode,
@@ -1217,6 +1326,8 @@ export { AccountListSettings } from './settings/AccountListSettings'
 export { SiteModeSettings } from './settings/SiteModeSettings'
 export { ClipboardLinkSettings } from './settings/ClipboardLinkSettings'
 export { ListModeSettings } from './settings/ListModeSettings'
+export { TestLayoutIsolation } from './settings/TestLayoutIsolation'
+export { MotionSettings } from './settings/MotionSettings'
 export { GalleryDetailTransitionSettings } from './settings/GalleryDetailTransitionSettings'
 export { GalleryTitleSettings } from './settings/GalleryTitleSettings'
 export { ReaderContinuationSettings, ReaderContinuationSettingsState, connectReaderContinuationSettings }
@@ -1294,7 +1405,7 @@ export { ShareUtil } from './utils/ShareUtil'
 export { ImageSaveUtil } from './utils/ImageSaveUtil'
 export { ResponsiveGrid } from './utils/ResponsiveGrid'
 export { RootRefreshRegistry } from './utils/RootRefreshRegistry'
-export { galleryWaterfallColumnCount, clampColumnWidth } from './utils/GalleryColumns'
+export { galleryWaterfallColumnCount, clampColumnWidth, galleryClampedCoverRatio, galleryCompactCoverRatio, GALLERY_COVER_RATIO_MIN, GALLERY_COVER_RATIO_MAX } from './utils/GalleryColumns'
 
 export { ReaderSettingsTabs } from './components/ReaderSettingsTabs'
 export { ReaderDisplaySettingsContent } from './components/ReaderDisplaySettingsContent'
@@ -1305,3 +1416,22 @@ export { ReaderGallerySettings } from './settings/ReaderGallerySettings'
 export { READER_SUPER_RESOLUTION_INPUT_OPTIONS } from './state/ReadModeState'
 
 export { ReaderSettingOption } from "./components/ReaderSettingOption"
+export {
+  THUMBNAIL_TILE_ASPECT,
+  THUMBNAIL_DEFAULT_LABEL_H,
+  ThumbnailGridRect,
+  ThumbnailGridItemUpdater,
+  ThumbnailGridMotionController,
+  computeThumbGridRect,
+  computeThumbGridTotalHeight,
+} from './state/ThumbnailGridMotion'
+export {
+  FEED_CONTAIN_EPS,
+  feedModeUsesLetterbox,
+  feedModeIsContain,
+  feedBoxIsContain,
+  modeCoverCorners,
+  modeCaptionCorners,
+  modeThumbRadius,
+  modeDetailSourceRadius,
+} from './state/GalleryFeedPlane'

@@ -1,4 +1,5 @@
 import {
+  TestLayoutIsolation,
   EhApiPhpService,
   EhApiService,
   EhGallery,
@@ -15,6 +16,7 @@ import {
   EhConstants,
   GalleryCoverPrefetchDataSource,
   connectSiteMode,
+  EhPageCacheService,
   connectSearchFilter,
   SearchFilterState,
   SEARCH_SCOPE_FAVORITE,
@@ -38,6 +40,10 @@ const LOCAL_TAG_SUGGEST_LIMIT: number = 200
 export class SearchViewModel {
   dataSource: GalleryCoverPrefetchDataSource = new GalleryCoverPrefetchDataSource()
   @Trace itemCount: number = 0
+  // Bumped each time the whole result set is replaced (new query, refresh, date jump, filter
+  // re-apply, local-block filter). Results read it to run the continuous reorder motion once;
+  // paging appends and scroll reuse leave it alone.
+  @Trace populationVersion: number = 0
   @Trace isLoading: boolean = false
   @Trace isLoadingMore: boolean = false
   @Trace hasMore: boolean = true
@@ -166,6 +172,7 @@ export class SearchViewModel {
     }
     this.dataSource.setData(rows)
     this.itemCount = this.dataSource.totalCount()
+    this.populationVersion = this.populationVersion + 1
   }
 
   async applyLocalBlockChange(): Promise<void> {
@@ -228,6 +235,7 @@ export class SearchViewModel {
   }
 
   scheduleTagSuggest(query: string, context: common.UIAbilityContext): void {
+    if (TestLayoutIsolation.catalogEnabled()) return
     if (this.suggestTimer >= 0) {
       clearTimeout(this.suggestTimer)
       this.suggestTimer = -1
@@ -319,6 +327,10 @@ export class SearchViewModel {
     await this.search(this.query)
   }
 
+  populationScope(): string {
+    return EhPageCacheService.favoritesListKey(connectSiteMode().isEx, this.favcat, '') + ':' + this.scope + ':' + this.query
+  }
+
   async search(query: string): Promise<void> {
     const trimmed: string = query.trim()
     // Empty search returns to history/blank. Filter-only or favorite-only browsing must be explicit.
@@ -352,6 +364,7 @@ export class SearchViewModel {
       if (this.epoch === myEpoch) {
         this.dataSource.setData(rows)
         this.itemCount = this.dataSource.totalCount()
+        this.populationVersion = this.populationVersion + 1
         this.nextGid = list.nextGid
         this.prevGid = list.prevGid
         this.hasMore = list.nextGid.length > 0
@@ -438,6 +451,7 @@ export class SearchViewModel {
       if (this.epoch === myEpoch) {
         this.dataSource.setData(rows)
         this.itemCount = this.dataSource.totalCount()
+        this.populationVersion = this.populationVersion + 1
         this.nextGid = list.nextGid
         this.prevGid = list.prevGid
         this.hasMore = list.nextGid.length > 0
@@ -481,6 +495,7 @@ export class SearchViewModel {
       if (this.epoch === myEpoch) {
         this.dataSource.setData(rows)
         this.itemCount = this.dataSource.totalCount()
+        this.populationVersion = this.populationVersion + 1
         this.nextGid = list.nextGid
         this.prevGid = list.prevGid
         this.afterDateJump = true
@@ -614,10 +629,14 @@ export class SearchViewModel {
     const current: EhGallery[] = this.dataSource.getAll()
     const favoriteScope: boolean = this.scope === SEARCH_SCOPE_FAVORITE
     let changed: boolean = false
+    // An unfavorite removes the row from a favorites-scope result; survivors reflow continuously.
+    // An in-place favcat/favTitle update only redraws the heart, it is not a population change.
+    let removed: boolean = false
     if (favoriteScope && favcat.length === 0) {
       for (let index: number = current.length - 1; index >= 0; index--) {
         if (current[index].gid === gid && this.dataSource.removeDataAt(index)) {
           changed = true
+          removed = true
         }
       }
     } else {
@@ -638,6 +657,9 @@ export class SearchViewModel {
       this.itemCount = this.dataSource.totalCount()
       if (favoriteScope) {
         this.hasMore = this.hasMore && this.itemCount > 0
+      }
+      if (removed) {
+        this.populationVersion = this.populationVersion + 1
       }
     }
   }

@@ -1,5 +1,14 @@
+import galleryCatalogTrial from './GalleryCatalogTrial.test'
 import galleryDetailParserTest from './GalleryDetailParser.test'
 import gallerySplitTransitionTest from './GallerySplitTransition.test'
+import galleryPinchColumnMotionTest, {
+  galleryPinchSequenceTest,
+  galleryPinchGridSequenceTest,
+  galleryPinchTopTest,
+  galleryPinchPrefsVerifyTest,
+  galleryPinchMenuSwitchTest,
+  galleryPinchInterruptTest,
+} from './GalleryPinchColumnMotion.test'
 import readerLabReflowTest from './ReaderLabReflow.test'
 import readerChromeTest from './ReaderChrome.test'
 import readerPagingAxisTest from './ReaderPagingAxis.test'
@@ -74,10 +83,6 @@ import comicTranslationOrchestratorTest from './ComicTranslationOrchestrator.tes
 import comicTranslationPersistentRepositoryTest from './ComicTranslationPersistentRepository.test'
 import comicVisualTranslationContractTest from './ComicVisualTranslationContract.test'
 import comicVisualTranslationOrchestratorTest from './ComicVisualTranslationOrchestrator.test'
-import mangaTranslatorUiSidecarProtocolTest from './MangaTranslatorUiSidecarProtocol.test'
-import mangaTranslatorUiSidecarBackendTest from './MangaTranslatorUiSidecarBackend.test'
-import mangaTranslatorUiSidecarConnectionTest from './MangaTranslatorUiSidecarConnection.test'
-import mangaTranslatorUiSidecarSessionTest from './MangaTranslatorUiSidecarSession.test'
 import llmSourceProfileRepositoryTest from './LlmSourceProfileRepository.test'
 import llmSourceMigrationTest from './LlmSourceMigration.test'
 import indexRouteCoordinatorTest from './IndexRouteCoordinator.test'
@@ -101,7 +106,15 @@ import publicModelDownloadIntegrationTest from './PublicModelDownloadIntegration
 import commentBlockTrialTest from './CommentBlockTrial.test'
 
 export default function testsuite(): void {
+  galleryCatalogTrial()
   gallerySplitTransitionTest()
+  galleryPinchColumnMotionTest()
+  galleryPinchSequenceTest()
+  galleryPinchGridSequenceTest()
+  galleryPinchTopTest()
+  galleryPinchPrefsVerifyTest()
+  galleryPinchMenuSwitchTest()
+  galleryPinchInterruptTest()
   readerLabReflowTest()
   readerChromeTest()
   readerPagingAxisTest()
@@ -177,10 +190,6 @@ export default function testsuite(): void {
   comicTranslationPersistentRepositoryTest()
   comicVisualTranslationContractTest()
   comicVisualTranslationOrchestratorTest()
-  mangaTranslatorUiSidecarProtocolTest()
-  mangaTranslatorUiSidecarBackendTest()
-  mangaTranslatorUiSidecarConnectionTest()
-  mangaTranslatorUiSidecarSessionTest()
   llmSourceProfileRepositoryTest()
   llmSourceMigrationTest()
   indexRouteCoordinatorTest()

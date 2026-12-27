@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
+import { TestLayoutIsolation } from './TestLayoutIsolation'
 import { StorageKeys } from '../constants/StorageKeys'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
 import {
@@ -10,7 +11,9 @@ import {
 
 /** Single persistence writer for GalleryDetail and Reader thumbnail transitions. */
 export class GalleryDetailTransitionSettings {
-  static readonly DEFAULT_MODE: string = GalleryDetailTransitionMode.SEAMLESS
+  // Synced from Koma CURRENT_STATUS #359 (cover expansion is the new default). Explicit saved
+  // choices still win: `restore` keeps a stored mode and never migrates it to this default.
+  static readonly DEFAULT_MODE: string = GalleryDetailTransitionMode.COVER_EXPAND
 
   static normalize(mode: string): string {
     if (
@@ -30,13 +33,15 @@ export class GalleryDetailTransitionSettings {
         StorageKeys.STORE_SETTINGS,
       )
       const state: GalleryDetailTransitionSettingsState = connectGalleryDetailTransitionSettings()
-      const storedMode: string = store.getSync(
+      const storedMode: string = TestLayoutIsolation.getString(StorageKeys.GALLERY_DETAIL_TRANSITION_MODE) ?? store.getSync(
         StorageKeys.GALLERY_DETAIL_TRANSITION_MODE,
         '',
       ) as string
       if (storedMode.length > 0) {
+        // Explicit saved mode wins over the new default.
         state.mode = GalleryDetailTransitionSettings.normalize(storedMode)
-      } else {
+      } else if (store.hasSync(StorageKeys.GALLERY_DETAIL_TRANSITION_ENABLED)) {
+        // Legacy explicit on/off: preserve the effect the user chose before the default changed.
         const legacyEnabled: boolean = store.getSync(
           StorageKeys.GALLERY_DETAIL_TRANSITION_ENABLED,
           true,
@@ -44,10 +49,13 @@ export class GalleryDetailTransitionSettings {
         state.mode = legacyEnabled
           ? GalleryDetailTransitionMode.SEAMLESS
           : GalleryDetailTransitionMode.SYSTEM
+      } else {
+        // No explicit choice: adopt the synced default (Koma #359 cover expansion).
+        state.mode = GalleryDetailTransitionSettings.DEFAULT_MODE
       }
       // On migration, either custom detail mode opts into the Reader transition while system mode
       // stays off. Once persisted, the Reader preference no longer follows later detail-mode changes.
-      state.readerThumbnailEnabled = store.getSync(
+      state.readerThumbnailEnabled = TestLayoutIsolation.getBoolean(StorageKeys.READER_THUMBNAIL_TRANSITION_ENABLED) ?? store.getSync(
         StorageKeys.READER_THUMBNAIL_TRANSITION_ENABLED,
         state.mode !== GalleryDetailTransitionMode.SYSTEM,
       ) as boolean
@@ -59,6 +67,10 @@ export class GalleryDetailTransitionSettings {
   static async setMode(context: common.UIAbilityContext, mode: string): Promise<void> {
     const normalized: string = GalleryDetailTransitionSettings.normalize(mode)
     connectGalleryDetailTransitionSettings().mode = normalized
+    if (TestLayoutIsolation.isEnabled()) {
+      TestLayoutIsolation.putString(StorageKeys.GALLERY_DETAIL_TRANSITION_MODE, normalized)
+      return
+    }
     try {
       const store: preferences.Preferences = await preferences.getPreferences(
         context,
@@ -80,6 +92,10 @@ export class GalleryDetailTransitionSettings {
     enabled: boolean,
   ): Promise<void> {
     connectGalleryDetailTransitionSettings().readerThumbnailEnabled = enabled
+    if (TestLayoutIsolation.isEnabled()) {
+      TestLayoutIsolation.putBoolean(StorageKeys.READER_THUMBNAIL_TRANSITION_ENABLED, enabled)
+      return
+    }
     try {
       const store: preferences.Preferences = await preferences.getPreferences(
         context,

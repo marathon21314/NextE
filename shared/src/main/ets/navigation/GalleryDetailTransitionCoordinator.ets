@@ -1,7 +1,9 @@
+import { EhGallery } from '../model/EhGallery'
 import { image } from '@kit.ImageKit'
 import { FrameCallback, UIUtils } from '@kit.ArkUI'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
 import {
+  GalleryHeadingFlight,
   connectGalleryDetailTransition,
   GalleryDetailTransitionPhase,
 } from '../state/GalleryDetailTransitionState'
@@ -10,6 +12,7 @@ import {
   GalleryDetailTransitionMode,
 } from '../state/GalleryDetailTransitionSettingsState'
 import { connectNavStack } from '../state/NavStackHolder'
+import { ListMode } from '../state/ListModeState'
 import { ThemeConstants } from '../theme/ThemeConstants'
 
 const SOURCE_CAPTURE_TIMEOUT_MS: number = 4500
@@ -122,6 +125,12 @@ export class GalleryDetailTransitionCoordinator {
       const rootHeight: number = uiContext.px2vp(rootRect.size.height)
       if (rootWidth <= 0 || rootHeight <= 0) {
         return false
+      }
+      // The moving heading is a sibling of navigation. Commit its ownership
+      // before retaining detail pixels for a POP that rebinds the source.
+      if (transition.heading.active) {
+        await new Promise<void>((resolve): void => GalleryDetailTransitionCoordinator.afterFrame(uiContext, resolve))
+        if (transition.revision() !== revision) return false
       }
       snapshot = await uiContext.getComponentSnapshot()
         .get('nexte-root-navigation', { waitUntilRenderFinished: true })
@@ -310,6 +319,18 @@ export class GalleryDetailTransitionCoordinator {
           fail('route_cancelled')
           return
         }
+        // POP can reorder history while the detail route is open. Its source
+        // must be measured after the real list has rebound the same key.
+        if (transition.heading.active &&
+          !transition.heading.measure(uiContext, transition.heading.source, false)) {
+          transition.heading.active = false
+          transition.heading.omit = ''
+          transition.heading.ready = false
+        }
+        const author = transition.heading.uploader
+        if (author && !author.measure(uiContext, author.source, false)) {
+          transition.heading.uploader = undefined
+        }
         cardSnapshot = await uiContext.getComponentSnapshot()
           .get(componentId, { waitUntilRenderFinished: true })
         let hidden: boolean = false
@@ -473,6 +494,9 @@ export class GalleryDetailTransitionCoordinator {
     coverUrl: string = '',
     sourceSurfaceComponentId: string = '',
     sourceRadius: number = ThemeConstants.RADIUS_CARD,
+    sourceCurrent: () => boolean = (): boolean => true,
+    gallery?: EhGallery,
+    sourceMode: string = '',
   ): Promise<void> {
     if (GalleryDetailTransitionCoordinator.openingPreparation !== 0) {
       return
@@ -492,7 +516,7 @@ export class GalleryDetailTransitionCoordinator {
     const navigationRevision: number = navStack.navigationRevision
     const ownsPreparation = (): boolean => transition.revision() === revision &&
       GalleryDetailTransitionCoordinator.openingPreparation === preparation
-    const sourceIsCurrent = (): boolean => navStack.navigationRevision === navigationRevision
+    const sourceIsCurrent = (): boolean => navStack.navigationRevision === navigationRevision && sourceCurrent()
     const current = (): boolean => ownsPreparation() && sourceIsCurrent() && !navStack.isSplitMode
     const snapshot = uiContext.getComponentSnapshot()
     const frame = (): Promise<void> => new Promise<void>((resolve): void => {
@@ -528,12 +552,16 @@ export class GalleryDetailTransitionCoordinator {
         return
       }
 
-      let mode: string = selectedMode
+      // An empty URL has no cached foreground. Keep the placeholder and error glyph
+      // together via the same whole-card fallback as an unavailable cover snapshot.
+      let mode: string = selectedMode === GalleryDetailTransitionMode.COVER_EXPAND && coverUrl.length === 0
+        ? GalleryDetailTransitionMode.SEAMLESS : selectedMode
       let coverX: number = x
       let coverY: number = y
       let coverWidth: number = width
       let coverHeight: number = height
       let preserveBackground: boolean = false
+      let coverSnapshot: Promise<image.PixelMap> | undefined = undefined
       if (mode === GalleryDetailTransitionMode.COVER_EXPAND) {
         try {
           const coverRect = geometry.getRectangleById(sourceCoverComponentId)
@@ -544,7 +572,7 @@ export class GalleryDetailTransitionCoordinator {
           if (coverWidth <= 0 || coverHeight <= 0) {
             throw new Error('cover_not_rendered')
           }
-          cover = await snapshot.get(sourceCoverComponentId, { waitUntilRenderFinished: true })
+          coverSnapshot = snapshot.get(sourceCoverComponentId, { waitUntilRenderFinished: true })
           try {
             const background = geometry.getRectangleById(`${sourceCoverComponentId}-background`)
             preserveBackground = background.size.width > 0 && background.size.height > 0
@@ -553,28 +581,66 @@ export class GalleryDetailTransitionCoordinator {
           }
         } catch {
           mode = GalleryDetailTransitionMode.SEAMLESS
+          coverSnapshot = undefined
         }
       }
+      const cardSnapshot: Promise<image.PixelMap> = snapshot.get(componentId, { waitUntilRenderFinished: true })
+      if (coverSnapshot !== undefined) {
+        try {
+          cover = await coverSnapshot
+        } catch {
+          mode = GalleryDetailTransitionMode.SEAMLESS
+          cover = undefined
+        }
+      }
+      card = await cardSnapshot
       if (!current()) {
         fallback()
         return
       }
-      card = await snapshot.get(componentId, { waitUntilRenderFinished: true })
-      if (!current()) {
-        fallback()
-        return
+      const heading = transition.heading
+      heading.mode = sourceMode
+      // Rotation can leave a transparent row caption mounted with a valid wall
+      // rectangle. The wall owns only the cover, even before that Text unmounts.
+      if (sourceMode !== ListMode.COVER_WALL && gallery && gallery.gid === galleryId && gallery.title().length > 0 &&
+        sourceCoverComponentId.length > 0 && heading.measure(uiContext, sourceCoverComponentId + '-heading', false)) {
+        heading.source = sourceCoverComponentId + '-heading'
+        if (sourceMode === 'waterfall') heading.meta = gallery
+        heading.text = gallery.title()
+        heading.wrapped = heading.sourceLines(uiContext)
+        heading.english = gallery.englishTitle
+        heading.japanese = gallery.japaneseTitle
+        const name = gallery.displayUploader()
+        const id = sourceCoverComponentId + '-uploader'
+        if (name && (sourceMode === 'simpleList' || sourceMode === 'list')) {
+          const author = new GalleryHeadingFlight()
+          if (author.measure(uiContext, id, false)) {
+            author.source = id
+            author.mode = sourceMode
+            author.text = name
+            heading.uploader = author
+          }
+        }
       }
       const capturedCard: image.PixelMap = card
       UIUtils.applySync((): void => {
+        heading.omit = heading.source
         transition.beginSourceHandoff(mode, componentId, sourceCoverComponentId, sourceSurfaceComponentId,
           preserveBackground, `${componentId}-detail-cover`, x, y, width, height, capturedCard, coverX, coverY,
           coverWidth, coverHeight, ThemeConstants.THUMB_RADIUS, cover, coverUrl)
       })
       card = undefined
       cover = undefined
-      if (preserveBackground) {
+      if (preserveBackground || heading.omit.length > 0) {
         let replacement: image.PixelMap | undefined = undefined
         try {
+          // The first retained bitmap still owns the title. The replacement must be
+          // sampled after the live Text has relinquished it, not in the same transaction.
+          await frame()
+          if (!current()) {
+            fallback()
+            return
+          }
           replacement = await snapshot.get(componentId, { waitUntilRenderFinished: true })
         } catch {
           // The original card remains available to protect the handoff.

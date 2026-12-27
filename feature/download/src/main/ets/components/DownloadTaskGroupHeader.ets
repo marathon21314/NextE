@@ -4,6 +4,8 @@ import {
   DownloadViewState,
   DownloadViewType,
   ThemeConstants,
+  appMotion,
+  MotionPolicy,
   connectDownloadQueue,
   connectDownloadQueueSignal,
   connectDownloadView,
@@ -62,6 +64,13 @@ export struct DownloadTaskGroupHeader {
   @Param count: number = 0
   @Param viewType: string = DownloadViewType.GALLERY
   @Param pinned: boolean = false
+  // Notifies the owning queue page once the fold/unfold layout animation has settled, so its
+  // reorder baseline re-measures the new positions and a later data change does not animate from
+  // pre-fold geometry. Optional: the HDS pinned mirror has no reorder consumer.
+  @Event onFoldSettled: () => void = () => {}
+  // Same, fired as the fold/unfold transaction starts, so the owner can hold off its own data-change
+  // reorder while this layout animation is still moving rows.
+  @Event onFoldStart: () => void = () => {}
   @Local private downloadView: DownloadViewState = connectDownloadView()
 
   build() {
@@ -83,7 +92,20 @@ export struct DownloadTaskGroupHeader {
     .accessibilityDescription(this.downloadView.groupFolded(this.viewType, this.group) ?
       $r('app.string.download_group_expand') : $r('app.string.download_group_collapse'))
     .onClick((): void => {
-      this.getUIContext().animateTo({ duration: 300, curve: Curve.EaseInOut }, (): void => {
+      if (!MotionPolicy.animated()) {
+        this.onFoldStart()
+        this.downloadView.toggleGroup(this.viewType, this.group)
+        this.onFoldSettled()
+        return
+      }
+      this.onFoldStart()
+      this.getUIContext().animateTo({
+        duration: appMotion().duration(300),
+        curve: Curve.EaseInOut,
+        onFinish: (): void => {
+          this.onFoldSettled()
+        },
+      }, (): void => {
         this.downloadView.toggleGroup(this.viewType, this.group)
       })
     })

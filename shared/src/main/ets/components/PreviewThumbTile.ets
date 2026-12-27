@@ -1,5 +1,6 @@
 import { appMenuOptions } from './AppMenuOptions'
 import { common } from '@kit.AbilityKit'
+import { AttributeUpdater } from '@kit.ArkUI'
 import { AppStrings } from '../i18n/AppStrings'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { EhSpriteThumbnail } from './EhSpriteThumbnail'
@@ -41,6 +42,13 @@ export struct PreviewThumbTile {
   @Param reloadToken: number = 0;
   @Param loadDuringDetailPush: boolean = false;
   @Param transitionSourceId: string = '';
+  @Param explicitWidth: number = 0;
+  // Per-tile split transforms owned by ThumbnailGridMotionController during column flights.
+  // The image frame scales uniformly, the fixed-size label translates without scaling, and the
+  // rounded content radius is compensated so settle matches rest geometry exactly.
+  @Param imageScaleMotion: AttributeUpdater<CommonAttribute> | undefined = undefined;
+  @Param labelShiftMotion: AttributeUpdater<CommonAttribute> | undefined = undefined;
+  @Param radiusMotion: AttributeUpdater<CommonAttribute> | undefined = undefined;
   @Event onTap: () => void = () => {};
   @Local measuredWidth: number = 0;
   @Local menuShown: boolean = false;
@@ -85,6 +93,9 @@ export struct PreviewThumbTile {
   }
 
   private tileWidth(): number {
+    if (this.explicitWidth > 0) {
+      return this.explicitWidth
+    }
     return this.measuredWidth > 0 ? this.measuredWidth : ThemeConstants.PREVIEW_THUMB_MIN_W
   }
 
@@ -303,6 +314,7 @@ export struct PreviewThumbTile {
         .height(this.contentHeight())
         .borderRadius(ThemeConstants.THUMB_RADIUS)
         .clip(true)
+        .attributeModifier(this.radiusMotion)
         // Keep the decoded thumbnail mounted, but remove its pixels from composition immediately.
         // The root proxy is the only owner during the flight; a second geometryTransition snapshot
         // would retain another copy of the source pixels above this node.
@@ -318,10 +330,11 @@ export struct PreviewThumbTile {
           )
         })
       }
-      .width('100%')
+      .width(this.explicitWidth > 0 ? this.explicitWidth : '100%')
       .aspectRatio(1 / FRAME_ASPECT)
       .clip(true)
       .alignContent(Alignment.Center)
+      .attributeModifier(this.imageScaleMotion)
       .gesture(
         LongPressGesture({ repeat: false, duration: 500 })
           .onAction(() => {
@@ -339,6 +352,7 @@ export struct PreviewThumbTile {
       Text(`${this.image.page}`)
         .fontSize(ThemeConstants.FONT_SIZE_TINY)
         .fontColor($r('sys.color.font_tertiary'))
+        .attributeModifier(this.labelShiftMotion)
     }
     .width('100%')
     .alignItems(HorizontalAlign.Center)

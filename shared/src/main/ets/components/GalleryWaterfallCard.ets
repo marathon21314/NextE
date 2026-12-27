@@ -1,19 +1,21 @@
+import { GalleryHeadingFlight, connectGalleryDetailTransition, GalleryDetailTransitionState } from '../state/GalleryDetailTransitionState'
 import { EhConstants } from '../constants/EhConstants'
 import { EhGallery } from '../model/EhGallery'
 import { EhUsertag } from '../model/EhMytags'
 import { SimpleTag } from '../model/SimpleTag'
 import { connectSearchAction } from '../state/SearchActionState'
+import { connectGalleryListReorder, GalleryListReorderState, ReorderPoseModifier } from '../state/GalleryListReorderState'
 import { TagTranslationSettingsState } from '../state/TagTranslationSettingsState'
 import { UserTagSignal } from '../state/UserTagSignal'
 import { UserTagStore } from '../state/UserTagStore'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { EhThumbnail } from './EhThumbnail'
 import { GalleryCategoryCornerBadge } from './GalleryCategoryCornerBadge'
+import { galleryClampedCoverRatio, galleryCompactCoverRatio, GALLERY_COVER_RATIO_MIN } from '../utils/GalleryColumns'
+import { FeedFieldRig, FeedTextUpdater } from './GalleryFeedMotionRig'
 
-const WATERFALL_MIN_COVER_RATIO: number = 0.5
-const WATERFALL_MAX_COVER_RATIO: number = 1.35
 const WATERFALL_TAG_LIMIT: number = 8
-const WATERFALL_TAG_STRIP_HEIGHT: number = 48
+export const WATERFALL_TAG_STRIP_HEIGHT: number = 48
 const WATERFALL_NO_TEXT_SHADOWS: Array<ShadowOptions> = []
 const WATERFALL_COMPACT_TAG_TEXT_SHADOWS: Array<ShadowOptions> = [{
   radius: ThemeConstants.COMPACT_TAG_TEXT_SHADOW_RADIUS,
@@ -48,7 +50,7 @@ export function galleryWaterfallReuseId(gallery: EhGallery): string {
   const sourceRatio: number = gallery.imgWidth > 0 && gallery.imgHeight > 0
     ? gallery.imgWidth / gallery.imgHeight
     : ThemeConstants.GALLERY_GRID_COVER_RATIO
-  const coverShape: string = sourceRatio < WATERFALL_MIN_COVER_RATIO ? 'contain' : 'cover'
+  const coverShape: string = sourceRatio < GALLERY_COVER_RATIO_MIN ? 'contain' : 'cover'
   const favoriteShape: string = gallery.favcat.length > 0 || gallery.favTitle.length > 0
     ? 'favorite'
     : 'plain'
@@ -77,13 +79,48 @@ export function galleryWaterfallCompactReuseId(gallery: EhGallery): string {
 @ComponentV2
 export struct GalleryWaterfallCard {
   @Require @Param gallery: EhGallery;
+  @Param captionOnly: boolean = false;
   @Param selected: boolean = false;
   @Param compact: boolean = false;
   @Param transitionCoverId: string = '';
+  @Param headingMoving: boolean = false
+  @Param titleMoving: boolean = false
+  @Param hideCompactTags: boolean = false
+  @Param rigTags: FeedTextUpdater[] | undefined = undefined
+  @Param rigTagWidth: number = 0
+  @Param rigFields: FeedFieldRig | undefined = undefined
+  @Local titleRoute: GalleryDetailTransitionState = connectGalleryDetailTransition()
+  private headingController: TextController = new TextController()
+  private headingId(): string {
+    if (!this.transitionCoverId) return ''
+    const flight = this.titleRoute.heading
+    const id = this.transitionCoverId + '-heading'
+    return flight.source === id && flight.text !== this.gallery.title() ? '' : id
+  }
+  // Stable reorder key for this card (scope + gallery id); empty disables reorder part poses.
+  @Param reorderKey: string = '';
+  @Event onCoverReady: () => void = () => {};
+  @Event onCoverFailed: () => void = () => {};
   // Page-owned shared signals avoid reconnecting AppStorageV2 for every prebuilt/reused card.
   @Require @Param tagSig: UserTagSignal;
   @Require @Param tagTranslation: TagTranslationSettingsState;
   private tagScroller: Scroller = new Scroller();
+  private reorder: GalleryListReorderState = connectGalleryListReorder();
+
+  // Cover part: translate + old/new aspect scale + corner-radius compensation. Title part: translate only.
+  private coverReorderModifier(): ReorderPoseModifier {
+    return this.reorder.coverModifierFor(this.reorderKey, ThemeConstants.THUMB_RADIUS)
+  }
+
+  private imageReorderModifier(): ReorderPoseModifier {
+    return this.reorder.imageModifierFor(this.reorderKey, ThemeConstants.RADIUS_CARD,
+      this.compact ? ThemeConstants.RADIUS_CARD : ThemeConstants.THUMB_RADIUS)
+  }
+
+  private titleReorderModifier(): ReorderPoseModifier {
+    return this.reorder.titleModifierFor(this.reorderKey)
+  }
+
   // Reused component instances keep these handlers. Each handler resolves the tag through the current
   // @Param gallery when tapped, so recycling does not capture data from the card that first owned a slot.
   private tagClickHandlers: Array<() => void> = [
@@ -108,17 +145,7 @@ export struct GalleryWaterfallCard {
   }
 
   private coverRatio(): number {
-    if (this.gallery.imgWidth <= 0 || this.gallery.imgHeight <= 0) {
-      return ThemeConstants.GALLERY_GRID_COVER_RATIO
-    }
-    const ratio: number = this.gallery.imgWidth / this.gallery.imgHeight
-    if (ratio < WATERFALL_MIN_COVER_RATIO) {
-      return WATERFALL_MIN_COVER_RATIO
-    }
-    if (ratio > WATERFALL_MAX_COVER_RATIO) {
-      return WATERFALL_MAX_COVER_RATIO
-    }
-    return ratio
+    return galleryClampedCoverRatio(this.gallery.imgWidth, this.gallery.imgHeight)
   }
 
   private sourceCoverRatio(): number {
@@ -129,24 +156,11 @@ export struct GalleryWaterfallCard {
   }
 
   private isExtremeTallCover(): boolean {
-    return this.sourceCoverRatio() < WATERFALL_MIN_COVER_RATIO
+    return this.sourceCoverRatio() < GALLERY_COVER_RATIO_MIN
   }
 
   private compactCoverRatio(): number {
-    if (this.gallery.imgWidth <= 0 || this.gallery.imgHeight <= 0) {
-      return ThemeConstants.GALLERY_GRID_COVER_RATIO
-    }
-    return this.gallery.imgWidth / this.gallery.imgHeight
-  }
-
-  private ratingText(): string {
-    if (this.gallery.ratingFallBack > 0) {
-      return this.gallery.ratingFallBack.toFixed(2)
-    }
-    if (this.gallery.rating > 0) {
-      return this.gallery.rating.toFixed(2)
-    }
-    return ''
+    return galleryCompactCoverRatio(this.gallery.imgWidth, this.gallery.imgHeight)
   }
 
   private searchTag(t: SimpleTag): void {
@@ -161,10 +175,7 @@ export struct GalleryWaterfallCard {
     return this.tagTranslation.enabled ? t.display() : t.text
   }
 
-  /**
-   * The store is intentionally a plain Map. Its snapshot version is therefore an explicit render
-   * dependency for the chip colors, while the ForEach key stays tied to the tag item's identity.
-   */
+  // The store is a plain Map; its snapshot version is the explicit render dependency for chip colors.
   private userTagAtSnapshot(t: SimpleTag, _revision: number): EhUsertag | undefined {
     return UserTagStore.getInstance().lookup(t.namespace, t.text)
   }
@@ -280,6 +291,8 @@ export struct GalleryWaterfallCard {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .lineHeight(ThemeConstants.CHIP_LINE_HEIGHT)
+        .id(this.captionOnly && this.reorderKey ? this.reorderKey + (index === 1 ? ':secondTag' : ':chip' + index) : '')
+        .attributeModifier(this.rigTags?.[index])
         .onClick(this.tagClickHandlers[index])
     }
   }
@@ -327,11 +340,12 @@ export struct GalleryWaterfallCard {
       })
       .scrollBar(BarState.Off)
       .align(Alignment.Start)
-      .width('100%')
+      .width(this.rigTagWidth > 0 ? this.rigTagWidth : '100%')
       .height(WATERFALL_TAG_STRIP_HEIGHT)
       // Tags stay unchanged while the card moves through WaterFlow. Cache this bounded subtree as one
       // drawing group instead of traversing every chip on each scroll frame; reuse invalidates it per item.
-      .renderGroup(true)
+      .renderGroup(this.rigTags === undefined)
+      .clip(this.rigTags === undefined)
     }
   }
 
@@ -365,9 +379,57 @@ export struct GalleryWaterfallCard {
   }
 
   @Builder
+  private CompactInfo() {
+    Column({ space: ThemeConstants.SPACE_XS }) {
+      if (!this.hideCompactTags) {
+        this.CompactTags()
+      }
+      Text(this.gallery.title(), { controller: this.headingController })
+        .onAppear(() => {
+          if (this.transitionCoverId) {
+            GalleryHeadingFlight.layouts.set(this.headingController, (): string => this.headingId())
+          }
+        })
+        .onDisAppear(() => { GalleryHeadingFlight.layouts.delete(this.headingController) })
+        .id(this.headingId() || (this.reorderKey.length > 0 ? `${this.reorderKey}:title` : ''))
+        // One persistent title owns the flight: while the shared moving title is active it
+        // carries the compact geometry, line spacing, colour and cover-above z-order. The
+        // static copy must stay hidden so the same work never paints two titles.
+        .visibility(this.titleMoving || this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
+          this.titleRoute.heading.omit === this.headingId()) ? Visibility.Hidden : Visibility.Visible)
+        .fontSize(ThemeConstants.FONT_SIZE_BODY)
+        .fontColor(ThemeConstants.TEXT_ON_BRAND)
+        .fontWeight(FontWeight.Medium)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+        .attributeModifier(this.titleMoving ? undefined : (this.rigFields?.title ?? this.titleReorderModifier()))
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding({
+      left: ThemeConstants.SPACE_SM,
+      right: ThemeConstants.SPACE_SM,
+      top: ThemeConstants.SPACE_XL,
+      bottom: ThemeConstants.SPACE_SM,
+    })
+    .linearGradient({
+      direction: GradientDirection.Bottom,
+      colors: [
+        [Color.Transparent, 0.0],
+        [ThemeConstants.OVERLAY_SCRIM, 1.0],
+      ],
+    })
+  }
+
+  @Builder
   private CompactCard() {
     Stack({ alignContent: Alignment.BottomStart }) {
       EhThumbnail({
+        retainCoverBitmap: true,
+        imageLayoutModifier: this.imageReorderModifier(),
+        onCoverReady: this.onCoverReady,
+        onCoverFailed: this.onCoverFailed,
         url: this.gallery.thumbUrl,
         coverRatio: this.compactCoverRatio(),
         radius: ThemeConstants.THUMB_RADIUS,
@@ -377,38 +439,17 @@ export struct GalleryWaterfallCard {
         surfaceId: this.transitionCoverId,
       })
         .brightness(this.selected ? 0.86 : 1)
-      Column({ space: ThemeConstants.SPACE_XS }) {
-        this.CompactTags()
-        Text(this.gallery.title())
-          .fontSize(ThemeConstants.FONT_SIZE_BODY)
-          .fontColor(ThemeConstants.TEXT_ON_BRAND)
-          .fontWeight(FontWeight.Medium)
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-      }
-      .width('100%')
-      .alignItems(HorizontalAlign.Start)
-      .padding({
-        left: ThemeConstants.SPACE_SM,
-        right: ThemeConstants.SPACE_SM,
-        top: ThemeConstants.SPACE_XL,
-        bottom: ThemeConstants.SPACE_SM,
-      })
-      .linearGradient({
-        direction: GradientDirection.Bottom,
-        colors: [
-          [Color.Transparent, 0.0],
-          [ThemeConstants.OVERLAY_SCRIM, 1.0],
-        ],
-      })
+      this.CompactInfo()
       GalleryCategoryCornerBadge({
         category: this.gallery.category,
         translated: this.gallery.translated,
       })
+        .translate({ x: this.reorder.edgeOffset(this.reorderKey, false) })
         .position({ right: 0, top: 0 })
     }
     .width('100%')
+    .id(this.reorderKey.length > 0 ? `${this.reorderKey}:cover` : '')
+    .attributeModifier(this.coverReorderModifier())
     // Match eros_n's outer AspectRatio: the cover determines the masonry height even when a very wide
     // image has less room than the bounded overlay content. Stack clipping then keeps that overlay inside.
     .aspectRatio(this.compactCoverRatio())
@@ -418,7 +459,7 @@ export struct GalleryWaterfallCard {
         ? $r('app.color.navigation_item_selected')
         : $r('app.color.card_background'),
     )
-    .clip(true)
+    .clip(!this.reorder.movingCover(this.reorderKey))
   }
 
   @Builder
@@ -426,6 +467,10 @@ export struct GalleryWaterfallCard {
     Column({ space: ThemeConstants.SPACE_SM }) {
       Stack({ alignContent: Alignment.TopEnd }) {
         EhThumbnail({
+        retainCoverBitmap: true,
+        imageLayoutModifier: this.imageReorderModifier(),
+        onCoverReady: this.onCoverReady,
+        onCoverFailed: this.onCoverFailed,
           url: this.gallery.thumbUrl,
           coverRatio: this.coverRatio(),
           radius: ThemeConstants.THUMB_RADIUS,
@@ -440,6 +485,7 @@ export struct GalleryWaterfallCard {
           category: this.gallery.category,
           translated: this.gallery.translated,
         })
+          .translate({ x: this.reorder.edgeOffset(this.reorderKey, false) })
         Row({ space: ThemeConstants.SPACE_XS }) {
           if (this.gallery.favcat.length > 0 || this.gallery.favTitle.length > 0) {
             SymbolGlyph($r('sys.symbol.heart_fill'))
@@ -460,54 +506,12 @@ export struct GalleryWaterfallCard {
         .borderRadius(ThemeConstants.RADIUS_MD)
         .padding({ left: 7, right: 7, top: 3, bottom: 3 })
         .position({ right: ThemeConstants.SPACE_XS, bottom: ThemeConstants.SPACE_XS })
-      }.width('100%')
-      Column({ space: ThemeConstants.SPACE_XS }) {
-        Row({ space: ThemeConstants.SPACE_XS }) {
-          if (this.ratingText().length > 0) {
-            SymbolGlyph($r('sys.symbol.star_fill'))
-              .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-              .fontColor([EhConstants.ratingStarColor(this.gallery.colorRating)])
-            Text(this.ratingText())
-              .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('sys.color.font_secondary'))
-          }
-          Blank()
-          Text(this.gallery.postTime.length > 0 ? this.gallery.postTime : this.gallery.category)
-            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-            .fontColor($r('sys.color.font_secondary'))
-            .decoration({
-              type: this.gallery.expunged
-                ? TextDecorationType.LineThrough
-                : TextDecorationType.None,
-            })
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-        Text(this.gallery.title())
-          .fontSize(ThemeConstants.FONT_SIZE_BODY)
-          .fontColor($r('sys.color.font_primary'))
-          .maxLines(3)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-        if (this.gallery.favNote.length > 0) {
-          Text($r('app.string.gallery_fav_note', this.gallery.favNote))
-            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-            .fontColor($r('sys.color.font_secondary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-        }
-        this.Tags()
+        .translate({ x: this.reorder.edgeOffset(this.reorderKey, false), y: this.reorder.edgeOffset(this.reorderKey, true) })
       }
       .width('100%')
-      .padding({
-        left: ThemeConstants.SPACE_SM,
-        right: ThemeConstants.SPACE_SM,
-        bottom: ThemeConstants.SPACE_SM,
-      })
+      .id(this.reorderKey.length > 0 ? `${this.reorderKey}:cover` : '')
+      .attributeModifier(this.coverReorderModifier())
+      this.RegularInfo()
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
@@ -517,14 +521,128 @@ export struct GalleryWaterfallCard {
         ? $r('app.color.navigation_item_selected')
         : $r('app.color.card_background'),
     )
-    .clip(true)
+    // The static card keeps its original 24vp clip. During relayout the clipped
+    // thumbnail owns the moving bounds, otherwise the new column cuts off the old image.
+    .clip(!this.reorder.movingCover(this.reorderKey))
+  }
+
+  @Builder
+  private RegularInfo() {
+    Column({ space: ThemeConstants.SPACE_XS }) {
+      GalleryWaterfallMeta({ gallery: this.gallery, reorderKey: this.reorderKey, headingMoving: this.headingMoving,
+        rigFields: this.rigFields })
+        .id(this.headingId() ? this.headingId() + '-meta' : '')
+        .visibility(this.titleRoute.heading.meta && this.titleRoute.heading.omit === this.headingId() &&
+          this.headingId().length > 0 ? Visibility.Hidden : Visibility.Visible)
+      Text(this.gallery.title(), { controller: this.headingController })
+        .onAppear(() => {
+          if (this.transitionCoverId) {
+            GalleryHeadingFlight.layouts.set(this.headingController, (): string => this.headingId())
+          }
+        })
+        .onDisAppear(() => { GalleryHeadingFlight.layouts.delete(this.headingController) })
+        .id(this.headingId())
+        .visibility(this.titleMoving || this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
+          this.titleRoute.heading.omit === this.headingId()) ? Visibility.Hidden : Visibility.Visible)
+        .fontSize(ThemeConstants.FONT_SIZE_BODY)
+        .fontColor($r('sys.color.font_primary'))
+        .maxLines(3)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+        .attributeModifier(this.titleMoving ? undefined : this.rigFields?.title)
+      if (this.gallery.favNote.length > 0) {
+        Text($r('app.string.gallery_fav_note', this.gallery.favNote))
+          .id(this.reorderKey ? this.reorderKey + ':note' : '')
+          .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
+          .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+          .fontColor($r('sys.color.font_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+          .attributeModifier(this.rigFields?.note)
+      }
+      this.Tags()
+    }
+    .width('100%')
+    .id(this.reorderKey.length > 0 ? `${this.reorderKey}:title` : '')
+    .attributeModifier(this.titleReorderModifier())
+    .padding({
+      left: ThemeConstants.SPACE_SM,
+      right: ThemeConstants.SPACE_SM,
+      bottom: ThemeConstants.SPACE_SM,
+    })
   }
 
   build() {
-    if (this.compact) {
+    if (this.captionOnly) {
+      if (this.compact) {
+        this.CompactInfo()
+      } else {
+        this.RegularInfo()
+      }
+    } else if (this.compact) {
       this.CompactCard()
     } else {
       this.RegularCard()
     }
+  }
+}
+
+
+// Reuse the original rating/date row with the title in root coordinates.
+// This source-only row leaves with the card and has no detail counterpart.
+@ComponentV2
+export struct GalleryWaterfallMeta {
+  @Require @Param gallery: EhGallery
+  @Param reorderKey: string = ''
+  @Param headingMoving: boolean = false
+  @Param rigFields: FeedFieldRig | undefined = undefined
+
+  private ratingText(): string {
+    if (this.gallery.ratingFallBack > 0) {
+      return this.gallery.ratingFallBack.toFixed(2)
+    }
+    if (this.gallery.rating > 0) {
+      return this.gallery.rating.toFixed(2)
+    }
+    return ''
+  }
+
+  build() {
+    Row({ space: ThemeConstants.SPACE_XS }) {
+      if (this.ratingText().length > 0) {
+        SymbolGlyph($r('sys.symbol.star_fill'))
+          .id(this.reorderKey ? this.reorderKey + ':rating' : '')
+          .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
+          .attributeModifier(this.rigFields?.ratingRegular)
+          .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+          .fontColor([EhConstants.ratingStarColor(this.gallery.colorRating)])
+        Text(this.ratingText())
+          .id(this.reorderKey ? this.reorderKey + ':value' : '')
+          .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
+          .attributeModifier(this.rigFields?.value)
+          .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_secondary'))
+      }
+      Text(this.gallery.postTime.length > 0 ? this.gallery.postTime : this.gallery.category)
+        .id(this.reorderKey ? this.reorderKey + ':date' : '')
+        .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
+        .attributeModifier(this.gallery.postTime.length > 0 ? this.rigFields?.date : this.rigFields?.category)
+        .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+        .fontColor($r('sys.color.font_secondary'))
+        .decoration({
+          type: this.gallery.expunged
+            ? TextDecorationType.LineThrough
+            : TextDecorationType.None,
+        })
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+        .textAlign(TextAlign.End)
+        .margin({ left: ThemeConstants.SPACE_XS })
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
   }
 }

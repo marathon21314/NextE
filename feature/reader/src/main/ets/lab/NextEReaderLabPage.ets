@@ -482,8 +482,10 @@ export struct NextEReaderLabPage {
   }
 
   private translationConfiguration(_page: ReaderPage): NextEReaderTranslationConfiguration {
-    const targetLanguage = CommentTranslationService.targetLanguage()
-    const sourceLanguage = this.adapter?.sourceLanguage() ?? 'auto'
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext
+    const languages = ComicVisualProviderSettings.loadLanguagesSync(context)
+    const targetLanguage = languages.targetLanguage
+    const sourceLanguage = languages.sourceLanguage
     const site = this.entrySite.length > 0 ? this.entrySite : (connectSiteMode().isEx ? 'ex' : 'eh')
     return new NextEReaderTranslationConfiguration(
       this.request.preferencesReadWrite,
@@ -804,6 +806,25 @@ export struct NextEReaderLabPage {
       this.normalEntryGeometryLogged = true
     }
     const sourceIndex = position.anchor.sourceIndexHint
+    const flight = this.readerThumbnailTransition
+    if (flight.directSurfaceKind === 'card' && flight.galleryId === this.request.work &&
+      flight.image.page === sourceIndex + 1 && (flight.waitingReader() || flight.opening())) {
+      const frame = this.session?.snapshot().frames.find((part: ReaderPagedFrame): boolean =>
+        part.part.sourceIndex === sourceIndex && part.asset.kind === 'original')
+      if (frame !== undefined) {
+        const context = this.getUIContext()
+        try {
+          const id = `rkit-entry-content-${this.entryTransition?.entryId ?? 0}-${frame.slotId}-${frame.asset.assetRequestId}`
+          const rect = context.getComponentUtils().getRectangleById(id)
+          const root = context.getComponentUtils().getRectangleById('reader-overlay-navigation')
+          flight.fitCardPage(context.px2vp(rect.windowOffset.x - root.windowOffset.x),
+            context.px2vp(rect.windowOffset.y - root.windowOffset.y),
+            context.px2vp(rect.size.width), context.px2vp(rect.size.height))
+        } catch (_) {
+          // An unmounted leaf keeps the ordinary composed handoff.
+        }
+      }
+    }
     if (!this.rootOwnedEntryTarget || this.entryTransition === null || !this.entryTransition.pending()) {
       ReaderThumbnailTransitionCoordinator.notifyReaderImageReady(
         this.getUIContext(), this.request.work, sourceIndex + 1)
