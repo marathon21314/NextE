@@ -5161,6 +5161,10 @@
       "value": "API key"
     },
     {
+      "name": "llm_source_edit_conflict",
+      "value": "This connection changed. Reopen it before editing."
+    },
+    {
       "name": "llm_source_save_failed",
       "value": "Could not save source: %s"
     },
@@ -5171,10 +5175,6 @@
     {
       "name": "llm_source_support_manga",
       "value": "Supports image input"
-    },
-    {
-      "name": "llm_source_support_manga_hint",
-      "value": "Manga translation requires Responses with image input"
     },
     {
       "name": "llm_source_support_catalog",
@@ -5690,7 +5690,7 @@
     },
     {
       "name": "reader_settings_tab_mode",
-      "value": "Reading mode"
+      "value": "Layout"
     },
     {
       "name": "reader_settings_tab_general",
@@ -5873,6 +5873,10 @@
       "value": "Load model list"
     },
     {
+      "name": "llm_check_budget",
+      "value": "The model used the short trial’s output budget. Translation capability is unconfirmed."
+    },
+    {
       "name": "llm_check_empty",
       "value": "No valid text response from the model"
     },
@@ -5951,6 +5955,14 @@
     {
       "name": "llm_check_verified",
       "value": "API key verified"
+    },
+    {
+      "name": "llm_model_manual_section",
+      "value": "Manual model ID"
+    },
+    {
+      "name": "llm_model_manual_prepare",
+      "value": "Use entered ID"
     },
     {
       "name": "llm_manual_id",

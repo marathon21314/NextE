@@ -5161,6 +5161,10 @@
       "value": "API キー"
     },
     {
+      "name": "llm_source_edit_conflict",
+      "value": "この接続は変更されました。開き直してから編集してください。"
+    },
+    {
       "name": "llm_source_save_failed",
       "value": "ソースを保存できません：%s"
     },
@@ -5171,10 +5175,6 @@
     {
       "name": "llm_source_support_manga",
       "value": "画像入力に対応"
-    },
-    {
-      "name": "llm_source_support_manga_hint",
-      "value": "漫画翻訳には画像入力対応の Responses API が必要です"
     },
     {
       "name": "llm_source_support_catalog",
@@ -5690,7 +5690,7 @@
     },
     {
       "name": "reader_settings_tab_mode",
-      "value": "閲覧モード"
+      "value": "レイアウト"
     },
     {
       "name": "reader_settings_tab_general",
@@ -5873,6 +5873,10 @@
       "value": "モデル一覧を取得"
     },
     {
+      "name": "llm_check_budget",
+      "value": "短い試行の出力上限に達したため、翻訳できるかは未確認です。"
+    },
+    {
       "name": "llm_check_empty",
       "value": "有効なテキスト応答がありません"
     },
@@ -5951,6 +5955,14 @@
     {
       "name": "llm_check_verified",
       "value": "API キーを確認しました"
+    },
+    {
+      "name": "llm_model_manual_section",
+      "value": "手動モデル ID"
+    },
+    {
+      "name": "llm_model_manual_prepare",
+      "value": "入力した ID を使う"
     },
     {
       "name": "llm_manual_id",

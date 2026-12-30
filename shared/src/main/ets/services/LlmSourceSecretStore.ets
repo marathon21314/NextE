@@ -74,11 +74,15 @@ export class LlmSourceSecretStore {
     context: common.UIAbilityContext,
     sourceProfileId: string,
   ): Promise<string> {
-    LlmSourceSecretStore.validateSourceId(sourceProfileId)
     const store: preferences.Preferences = await preferences.getPreferences(
       context,
       StorageKeys.STORE_SETTINGS,
     )
+    return LlmSourceSecretStore.readApiKeyFromStore(store, sourceProfileId)
+  }
+
+  static readApiKeyFromStore(store: preferences.Preferences, sourceProfileId: string): string {
+    LlmSourceSecretStore.validateSourceId(sourceProfileId)
     const values: SecretStringMap = LlmSourceSecretStore.decodeStringMap(
       store.getSync(StorageKeys.LLM_SOURCE_API_KEYS, '') as string,
       MAX_LLM_API_KEY_MAP_CHARS,
@@ -94,12 +98,22 @@ export class LlmSourceSecretStore {
     sourceProfileId: string,
     apiKey: string,
   ): Promise<void> {
-    LlmSourceSecretStore.validateSourceId(sourceProfileId)
-    const canonical: string = LlmSourceSecretStore.credential(apiKey, MAX_LLM_API_KEY_CHARS, false)
     const store: preferences.Preferences = await preferences.getPreferences(
       context,
       StorageKeys.STORE_SETTINGS,
     )
+    LlmSourceSecretStore.updateApiKeyInStore(store, sourceProfileId, apiKey)
+    store.flushSync()
+  }
+
+  /** The profile repository stages this with metadata under the same writer and flush. */
+  static updateApiKeyInStore(
+    store: preferences.Preferences,
+    sourceProfileId: string,
+    apiKey: string,
+  ): void {
+    LlmSourceSecretStore.validateSourceId(sourceProfileId)
+    const canonical: string = LlmSourceSecretStore.credential(apiKey, MAX_LLM_API_KEY_CHARS, false)
     let values: SecretStringMap = LlmSourceSecretStore.decodeStringMap(
       store.getSync(StorageKeys.LLM_SOURCE_API_KEYS, '') as string,
       MAX_LLM_API_KEY_MAP_CHARS,
@@ -117,7 +131,6 @@ export class LlmSourceSecretStore {
       MAX_LLM_API_KEY_MAP_CHARS,
       MAX_LLM_API_KEY_CHARS,
     )
-    store.flushSync()
   }
 
   static async readCodexTokens(
@@ -143,19 +156,37 @@ export class LlmSourceSecretStore {
     context: common.UIAbilityContext,
     sourceProfileId: string,
     tokens: CodexOAuthTokenSet,
+    previousRefreshToken: string = '',
   ): Promise<void> {
-    LlmSourceSecretStore.validateSourceId(sourceProfileId)
-    const encodedTokens: string = CodexOAuthTokenCodec.serialize(tokens)
     const store: preferences.Preferences = await preferences.getPreferences(
       context,
       StorageKeys.STORE_SETTINGS,
     )
-    const values: SecretStringMap = LlmSourceSecretStore.decodeStringMap(
+    LlmSourceSecretStore.updateCodexTokensInStore(store, sourceProfileId, tokens, previousRefreshToken)
+    store.flushSync()
+  }
+
+  static updateCodexTokensInStore(
+    store: preferences.Preferences,
+    sourceProfileId: string,
+    tokens: CodexOAuthTokenSet | null,
+    previousRefreshToken: string = '',
+  ): void {
+    LlmSourceSecretStore.validateSourceId(sourceProfileId)
+    let values: SecretStringMap = LlmSourceSecretStore.decodeStringMap(
       store.getSync(StorageKeys.LLM_SOURCE_CODEX_OAUTH_TOKENS, '') as string,
       MAX_LLM_CODEX_TOKEN_MAP_CHARS,
       CODEX_OAUTH_TOKEN_STORE_MAX_CHARS,
     )
-    values[sourceProfileId] = encodedTokens
+    if (previousRefreshToken.length > 0 &&
+      CodexOAuthTokenCodec.parse(values[sourceProfileId] ?? '')?.refreshToken !== previousRefreshToken) {
+      throw new Error('LLM source credentials changed')
+    }
+    if (tokens === null) {
+      values = LlmSourceSecretStore.withoutKey(values, sourceProfileId)
+    } else {
+      values[sourceProfileId] = CodexOAuthTokenCodec.serialize(tokens)
+    }
     LlmSourceSecretStore.writeMap(
       store,
       StorageKeys.LLM_SOURCE_CODEX_OAUTH_TOKENS,
@@ -163,7 +194,6 @@ export class LlmSourceSecretStore {
       MAX_LLM_CODEX_TOKEN_MAP_CHARS,
       CODEX_OAUTH_TOKEN_STORE_MAX_CHARS,
     )
-    store.flushSync()
   }
 
   static async clearCodexTokens(
@@ -175,13 +205,7 @@ export class LlmSourceSecretStore {
       context,
       StorageKeys.STORE_SETTINGS,
     )
-    LlmSourceSecretStore.removeFromMap(
-      store,
-      StorageKeys.LLM_SOURCE_CODEX_OAUTH_TOKENS,
-      sourceProfileId,
-      MAX_LLM_CODEX_TOKEN_MAP_CHARS,
-      CODEX_OAUTH_TOKEN_STORE_MAX_CHARS,
-    )
+    LlmSourceSecretStore.updateCodexTokensInStore(store, sourceProfileId, null)
     store.flushSync()
   }
 

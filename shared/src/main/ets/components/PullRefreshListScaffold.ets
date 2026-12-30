@@ -1,3 +1,4 @@
+import { ContentSidePadding, CutoutRect, viewportFromArea } from '../utils/ContentCutout'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { PullRefresh, PullRefreshController } from './PullRefresh'
 import { connectLayoutSafeArea, LayoutSafeAreaState } from '../state/LayoutSafeAreaState'
@@ -36,6 +37,9 @@ export struct PullRefreshListScaffold {
   @Param listSpace: number = ThemeConstants.SPACE_SM - 2
   @Param horizontalPadding: number = ThemeConstants.SPACE_MD
   @Param topPadding: number = 0
+  // A native HDS bottomBuilder overlays the list. Its slot is reserved once in
+  // the scroll content, including the list gap before the first real item.
+  @Param titleSlotHeight: number = 0
   @Param bottomPadding: number = ThemeConstants.SPACE_XL
   // Opt-in only for ListItemGroup-based content such as viewed-history day sections.
   @Param stickyHeaders: boolean = false
@@ -64,6 +68,14 @@ export struct PullRefreshListScaffold {
   @Event onScrollEnableChange?: (enabled: boolean) => void
   @Event onContentWidth?: (contentWidth: number) => void
   @Event onListAreaChange?: (area: Area) => void
+
+  @Local private contentViewport: CutoutRect | undefined = undefined
+  @Param floatingBottomClearance: number = 0
+
+  private contentSides(): ContentSidePadding {
+    return this.contentViewport ? this.layout.sidePadding(this.horizontalPadding, this.contentViewport,
+      true, this.floatingBottomClearance) : { left: this.horizontalPadding, right: this.horizontalPadding }
+  }
 
   build() {
     PullRefresh({
@@ -101,7 +113,7 @@ export struct PullRefreshListScaffold {
       List({ space: this.listSpace, scroller: this.scroller }) {
         ListItem() {
           Column() {
-            Blank().height(this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT + this.topPadding)
+            Blank().height(this.resolvedTopReserve())
           }
           .width('100%')
         }
@@ -153,30 +165,36 @@ export struct PullRefreshListScaffold {
       .scrollBar(BarState.Off)
       .width('100%')
       .height('100%')
-      .padding({ left: this.horizontalPadding, right: this.horizontalPadding })
+      .padding(this.contentSides())
       .clip(false)
       .edgeEffect(this.nativeSpringEdges === 0 ? EdgeEffect.None : EdgeEffect.Spring, {
         alwaysEnabled: true,
         effectEdge: this.nativeSpringEdges || EffectEdge.END,
       })
       .onAreaChange((_oldValue: Area, newValue: Area) => {
+        this.contentViewport = viewportFromArea(newValue)
         this.measuredWidth = newValue.width as number
         if (this.onListAreaChange) {
           this.onListAreaChange(newValue)
         }
         if (this.onContentWidth) {
-          const contentWidth: number = this.measuredWidth - 2 * this.horizontalPadding
+          const contentWidth: number = this.measuredWidth - this.contentSides().left - this.contentSides().right
           this.onContentWidth(contentWidth > 0 ? contentWidth : 0)
         }
       })
     }
   }
 
+  private resolvedTopReserve(): number {
+    const slotReserve = Math.max(0, this.titleSlotHeight - this.listSpace)
+    return this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT + this.topPadding + slotReserve
+  }
+
   private resolvedIndicatorTop(): number {
     if (this.indicatorTop >= 0) {
       return this.indicatorTop
     }
-    return this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT / 2 + this.topPadding
+    return this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT / 2 + this.topPadding + this.titleSlotHeight
   }
 
   // Native List indexes include this scaffold's top reserve at 0 and the bottom reserve after the

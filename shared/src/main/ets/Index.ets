@@ -211,6 +211,7 @@ export { PreviewThumbTile } from './components/PreviewThumbTile'
 export { RatingStars } from './components/RatingStars'
 export {
   immersiveTitleBarOpts,
+  immersiveTitleBarWithSearch,
   immersiveTitleBar,
   immersiveTitleBarAction,
   immersiveTitleBarWithActions,
@@ -258,6 +259,7 @@ export { SectionHeader } from './components/SectionHeader'
 export { MarkdownContent } from './components/MarkdownContent'
 export { ReleaseNotesPager } from './components/ReleaseNotesPager'
 export { AppSearchField } from './components/AppSearchField'
+export { AppSearchTitleState, SEARCH_TITLE_HEIGHT } from './components/AppSearchTitle'
 export { AppModalScaffold } from './components/AppModalScaffold'
 export { appMenuOptions } from './components/AppMenuOptions'
 export { appSheetOptions } from './components/AppSheetOptions'
@@ -1125,6 +1127,7 @@ export {
   WindowCutoutLayout,
   ContentSidePadding,
   contentSidePadding,
+  viewportFromArea,
   CUTOUT_BOUNDARY_TOLERANCE_PX,
 } from './utils/ContentCutout'
 export {
@@ -1265,7 +1268,7 @@ export {
   SUBTAB_TRANSITION_SCOPE_TOPLIST,
   SUBTAB_TRANSITION_SCOPE_FAVORITES,
 } from './state/SubtabTransitionState'
-export { SubTabBar } from './components/SubTabBar'
+export { SubTabBar, SubTabCapsuleSurface } from './components/SubTabBar'
 export { TabItem } from './model/TabItem'
 export {
   CustomProfile,

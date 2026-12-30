@@ -5,7 +5,7 @@ import { HdsNavDestination } from '@kit.UIDesignKit'
 import {
   AppIconButton,
   AppModalScaffold,
-  AppSearchField,
+  AppSearchTitleState,
   AppStrings,
   CardEmptyState,
   CheckReceipt,
@@ -40,9 +40,12 @@ import {
   LlmSourceProfilesState,
   LlmSourceSecretStore,
   ModelProviderUsage,
+  PageErrorState,
+  PageLoadingState,
   QuotaLine,
   QuotaSnapshot,
   SecondaryListScaffold,
+  SectionHeader,
   SettingsTextField,
   ThemeConstants,
   appDateTime,
@@ -70,8 +73,9 @@ export struct LlmSourceDetailPage {
   @Local private isNew: boolean = false;
   @Local private providerPending: boolean = false;
   @Local private providerSheet: boolean = false;
-  @Local private providerQuery: string = '';
   @Local private loaded: boolean = false;
+  @Local private loadFailed: boolean = false;
+  private sourceProfileId: string = '';
   @Local private secretLoaded: boolean = false;
   @Local private deleting: boolean = false;
   @Local private receipts: CheckReceipt[] = [];
@@ -89,6 +93,8 @@ export struct LlmSourceDetailPage {
   @Local private codexUsageRefreshing: boolean = false;
 
   private nameEdited: boolean = false;
+  private savedUpdatedAt: number | null = null;
+  private savedGlmGeneral: boolean = false;
   private savedCheckIdentity: string = '';
   private savedQuotaIdentity: string = '';
   private sessionCatalog: string[] | undefined = undefined;
@@ -101,6 +107,9 @@ export struct LlmSourceDetailPage {
   private suppressDisappearSave: boolean = false;
   private scroller: Scroller = new Scroller();
   private providerSheetScroller: Scroller = new Scroller();
+  private providerSearch: AppSearchTitleState = new AppSearchTitleState(
+    $r('app.string.llm_provider_search'), (): void => { this.providerSheetScroller.scrollEdge(Edge.Top) },
+  );
   private stack: NavPathStack = connectNavStack().stack;
 
   aboutToAppear(): void {
@@ -110,11 +119,12 @@ export struct LlmSourceDetailPage {
 
   aboutToDisappear(): void {
     this.active = false
+    this.providerSearch.dispose()
     this.stopProbe()
-    this.resetQuota()
     if (!this.deleting && !this.suppressDisappearSave) {
       void this.persistDrafts(false)
     }
+    this.resetQuota()
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.OFFSET)
   }
 
@@ -142,7 +152,13 @@ export struct LlmSourceDetailPage {
   private async load(sourceProfileId: string): Promise<void> {
     this.editorLifetime++
     const lifetime: number = this.editorLifetime
+    this.sourceProfileId = sourceProfileId
+    this.loadFailed = false
+    this.loaded = false
+    this.secretLoaded = false
     this.nameEdited = false
+    this.savedUpdatedAt = null
+    this.savedGlmGeneral = false
     this.codexConnected = false
     this.codexAccountId = ''
     this.codexUserCode = ''
@@ -182,19 +198,29 @@ export struct LlmSourceDetailPage {
     connection.profile = profile.copy()
     this.isNew = false
     this.providerPending = false
+    this.savedUpdatedAt = profile.updatedAt
+    this.savedGlmGeneral = profile.glmGeneral === true
     this.editing = connection
-    this.loaded = true
 
     if (profile.sourceType === LLM_SOURCE_TYPE_OPENAI_COMPATIBLE) {
-      const apiKey: string = await LlmSourceSecretStore.readApiKey(this.ctx(), sourceProfileId)
+      let apiKey: string
+      try {
+        apiKey = await LlmSourceSecretStore.readApiKey(this.ctx(), sourceProfileId)
+        LlmModelRoutes.bindConnection(connection.profile, apiKey)
+      } catch (_) {
+        if (this.editorCurrent(sourceProfileId, lifetime)) {
+          this.loadFailed = true
+        }
+        return
+      }
       if (!this.editorCurrent(sourceProfileId, lifetime)) {
         return
       }
       const hydrated: LlmSourceConnection = this.editing.copy()
       hydrated.apiKey = apiKey
-      LlmModelRoutes.bind(hydrated.profile, sourceProfileId)
       this.editing = hydrated
       this.secretLoaded = true
+      this.loaded = true
       this.savedCheckIdentity = LlmCheckHistory.identity(hydrated)
       this.receipts = LlmCheckHistory.read(this.ctx(), hydrated)
       if (this.hasQuota()) {
@@ -207,6 +233,7 @@ export struct LlmSourceDetailPage {
     }
 
     this.secretLoaded = true
+    this.loaded = true
     this.savedCheckIdentity = LlmCheckHistory.identity(connection)
     this.receipts = LlmCheckHistory.read(this.ctx(), connection)
     void this.loadCodexAccount(lifetime)
@@ -235,15 +262,15 @@ export struct LlmSourceDetailPage {
       ? LLM_SOURCE_TYPE_CODEX_OAUTH_EXPERIMENTAL
       : LLM_SOURCE_TYPE_OPENAI_COMPATIBLE
     next.profile.providerPresetId = preset?.id ?? ''
+    if (preset?.id === 'glm-cn' && (this.isNew || this.savedGlmGeneral)) {
+      next.profile.glmGeneral = true
+    }
     next.profile.baseUrl = preset?.baseUrl ?? ''
     next.profile.capabilities.responses = preset?.responses ?? codex
     next.profile.capabilities.imageInput = preset?.imageInput ?? codex
     next.profile.capabilities.modelCatalog = preset?.modelCatalog ?? true
     next.profile.capabilities.chatCompletions = !codex
     next.profile.capabilities.usage = codex
-    if (!codex && next.profile.providerPresetId.length === 0) {
-      LlmModelRoutes.bind(next.profile, next.profile.sourceProfileId)
-    }
     this.editorLifetime++
     this.stopProbe()
     this.resetQuota()
@@ -288,14 +315,18 @@ export struct LlmSourceDetailPage {
     return this.validDraft()
   }
 
-  private async persistDrafts(showFailureToast: boolean = true): Promise<boolean> {
+  private async persistDrafts(
+    showFailureToast: boolean = true,
+    codexTokens?: CodexOAuthTokenSet | null,
+  ): Promise<boolean> {
     if (!this.canPersistDraft()) {
       return false
     }
     const id: string = this.editing.profile.sourceProfileId
     const lifetime: number = this.editorLifetime
     const source: LlmSourceConnection = this.editing.copy()
-    const receipts: CheckReceipt[] = this.receipts.slice()
+    const receipts: CheckReceipt[] = codexTokens === undefined ? this.receipts.slice() : []
+    const quotaSnapshot: QuotaSnapshot | undefined = this.quotaSnapshot
     const candidate: LlmSourceProfile = source.profile.copy()
     candidate.displayName = candidate.displayName.trim() || this.presetName()
     if (candidate.sourceType === LLM_SOURCE_TYPE_OPENAI_COMPATIBLE) {
@@ -312,17 +343,16 @@ export struct LlmSourceDetailPage {
       candidate.capabilities.imageInput = true
       candidate.capabilities.modelCatalog = true
       candidate.capabilities.usage = true
+      if (codexTokens !== undefined) {
+        candidate.accountIdentityHash = ExperimentalCodexOAuthService.accountIdentityHash(codexTokens?.accountId ?? '')
+      }
     }
     try {
-      await LlmSourceProfileRepository.upsert(this.ctx(), candidate)
-      if (candidate.sourceType === LLM_SOURCE_TYPE_OPENAI_COMPATIBLE) {
-        await LlmSourceSecretStore.saveApiKey(
-          this.ctx(),
-          candidate.sourceProfileId,
-          source.apiKey.trim(),
-        )
-      }
-      source.profile = candidate.copy()
+      // The connection metadata and API key must become visible together at automatic save.
+      const saved: LlmSourceProfile = await LlmSourceProfileRepository.upsert(
+        this.ctx(), candidate, source.apiKey.trim(), this.savedUpdatedAt, codexTokens,
+      )
+      source.profile = saved
       source.apiKey = source.apiKey.trim()
       LlmCheckHistory.save(this.ctx(), source, receipts)
       const identity: string = source.apiKey.length > 0 &&
@@ -330,23 +360,54 @@ export struct LlmSourceDetailPage {
         ? LlmQuotaCache.identity(source)
         : ''
       if (identity !== this.savedQuotaIdentity) {
-        LlmQuotaCache.saveConnection(this.ctx(), source, identity, this.quotaSnapshot)
+        LlmQuotaCache.saveConnection(this.ctx(), source, identity, quotaSnapshot)
         if (this.editorCurrent(id, lifetime)) {
           this.savedQuotaIdentity = identity
         }
       }
       if (this.editorCurrent(id, lifetime)) {
         this.isNew = false
+        this.savedUpdatedAt = saved.updatedAt
+        this.savedGlmGeneral = saved.glmGeneral === true
         this.savedCheckIdentity = LlmCheckHistory.identity(source)
+        if (codexTokens !== undefined) {
+          this.editing.profile.accountIdentityHash = saved.accountIdentityHash
+          this.receipts = []
+        }
       }
       return true
     } catch (error) {
       DiagnosticLogger.warn('llm-source', 'profile_save_failed', (error as Error).message)
       if (showFailureToast) {
-        this.toast($r('app.string.llm_source_save_failed', (error as Error).message))
+        if ((error as Error).message === 'llm_source_edit_conflict') {
+          this.showEditConflict()
+        } else {
+          this.toast($r('app.string.llm_source_save_failed', (error as Error).message))
+        }
       }
       return false
     }
+  }
+
+  private showEditConflict(): void {
+    if (!this.backSaveInFlight) {
+      this.toast($r('app.string.llm_source_edit_conflict'))
+      return
+    }
+    this.getUIContext().showAlertDialog({
+      title: $r('app.string.text_translation_prompt_discard_changes'),
+      message: $r('app.string.llm_source_edit_conflict'),
+      primaryButton: { value: $r('app.string.common_cancel'), action: () => {} },
+      secondaryButton: {
+        value: $r('app.string.common_ok'),
+        action: () => {
+          if (this.active) {
+            this.suppressDisappearSave = true
+            this.stack.pop()
+          }
+        },
+      },
+    })
   }
 
   private saveAndExit(): boolean {
@@ -523,6 +584,7 @@ export struct LlmSourceDetailPage {
   private recordCheck(receipt: CheckReceipt): void {
     this.receipts = LlmCheckHistory.record(this.receipts, receipt)
     if (this.savedCheckIdentity.length > 0 &&
+      this.sources.findById(this.editing.profile.sourceProfileId)?.updatedAt === this.savedUpdatedAt &&
       this.savedCheckIdentity === LlmCheckHistory.identity(this.editing)) {
       LlmCheckHistory.save(this.ctx(), this.editing, this.receipts)
     }
@@ -742,11 +804,11 @@ export struct LlmSourceDetailPage {
     }
     const id: string = this.editing.profile.sourceProfileId
     const lifetime: number = this.editorLifetime
-    if (!await this.persistDrafts(true) || !this.editorCurrent(id, lifetime)) {
-      return
-    }
     this.codexLoginBusy = true
     try {
+      if (!await this.persistDrafts(true) || !this.editorCurrent(id, lifetime)) {
+        return
+      }
       const session: CodexOAuthDeviceSession = await ExperimentalCodexOAuthService.requestDeviceCode()
       if (!this.editorCurrent(id, lifetime)) {
         return
@@ -754,20 +816,11 @@ export struct LlmSourceDetailPage {
       this.codexUserCode = session.userCode
       this.codexVerificationUrl = session.verificationUrl
       this.openCodexLoginPage()
-      const tokens: CodexOAuthTokenSet = await ExperimentalCodexOAuthService.completeSourceDeviceLogin(
-        this.ctx(),
-        id,
-        session,
-      )
-      if (!this.editorCurrent(id, lifetime)) {
+      const tokens: CodexOAuthTokenSet = await ExperimentalCodexOAuthService.completeLogin(session)
+      if (!this.editorCurrent(id, lifetime) || !await this.persistDrafts(true, tokens) ||
+        !this.editorCurrent(id, lifetime)) {
         return
       }
-      const next: LlmSourceConnection = this.editing.copy()
-      next.profile.accountIdentityHash = ExperimentalCodexOAuthService.accountIdentityHash(
-        tokens.accountId,
-      )
-      this.editing = next
-      await this.persistDrafts(false)
       this.toast($r('app.string.comic_translation_codex_login_success'))
       await this.loadCodexAccount(lifetime)
     } catch (error) {
@@ -810,11 +863,7 @@ export struct LlmSourceDetailPage {
     const id: string = this.editing.profile.sourceProfileId
     const lifetime: number = this.editorLifetime
     try {
-      await LlmSourceSecretStore.clearCodexTokens(this.ctx(), id)
-      await ComicTranslationCodexUsageService.clearCachedSource(this.ctx(), id)
-      LlmCheckHistory.clear(this.ctx(), id)
-      await LlmQuotaCache.write(this.ctx(), id)
-      if (!this.editorCurrent(id, lifetime)) {
+      if (!await this.persistDrafts(true, null) || !this.editorCurrent(id, lifetime)) {
         return
       }
       this.stopProbe()
@@ -825,11 +874,9 @@ export struct LlmSourceDetailPage {
       this.codexAccountId = ''
       this.receipts = []
       this.codexUsage = null
-      const next: LlmSourceConnection = this.editing.copy()
-      next.profile.accountIdentityHash = ''
-      this.editing = next
-      await this.persistDrafts(false)
       this.toast($r('app.string.comic_translation_codex_logout_success'))
+      await ComicTranslationCodexUsageService.clearCachedSource(this.ctx(), id).catch(() => {})
+      await LlmQuotaCache.write(this.ctx(), id).catch(() => {})
     } catch (_) {
       if (this.editorCurrent(id, lifetime)) {
         this.toast($r('app.string.comic_translation_codex_logout_failed'))
@@ -965,23 +1012,26 @@ export struct LlmSourceDetailPage {
 
   private async deleteSource(): Promise<void> {
     const id: string = this.editing.profile.sourceProfileId
+    if (this.savedUpdatedAt === null) return
     this.deleting = true
     this.stopProbe()
     this.resetQuota()
     try {
-      await LlmSourceProfileRepository.remove(this.ctx(), id)
+      await LlmSourceProfileRepository.remove(this.ctx(), id, this.savedUpdatedAt)
       LlmCheckHistory.clear(this.ctx(), id)
       await LlmQuotaCache.write(this.ctx(), id)
       this.suppressDisappearSave = true
       this.stack.pop()
     } catch (error) {
       this.deleting = false
-      this.toast($r('app.string.llm_source_delete_failed', (error as Error).message))
+      this.toast((error as Error).message === 'llm_source_edit_conflict'
+        ? $r('app.string.llm_source_edit_conflict')
+        : $r('app.string.llm_source_delete_failed', (error as Error).message))
     }
   }
 
   private providers(gateway: boolean): LlmProviderPreset[] {
-    const query: string = this.providerQuery.trim().toLowerCase()
+    const query: string = this.providerSearch.keyword.trim().toLowerCase()
     return LLM_PROVIDER_PRESETS.filter((preset: LlmProviderPreset): boolean => {
       const aliases: string = preset.id === 'glm-cn' || preset.id === 'zai'
         ? ' glm 智谱 智譜 zhipu'
@@ -992,7 +1042,7 @@ export struct LlmSourceDetailPage {
   }
 
   private matchesProvider(key: string): boolean {
-    return AppStrings.get(key).toLowerCase().includes(this.providerQuery.trim().toLowerCase())
+    return AppStrings.get(key).toLowerCase().includes(this.providerSearch.keyword.trim().toLowerCase())
   }
 
   private selectedProvider(id: string): boolean {
@@ -1049,10 +1099,7 @@ export struct LlmSourceDetailPage {
     if (this.providers(gateway).length > 0) {
       ListItem() {
         Column({ space: ThemeConstants.SPACE_XS }) {
-          Text(AppStrings.get(gateway ? 'llm_provider_gateways' : 'llm_provider_direct'))
-            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-            .fontColor($r('sys.color.font_secondary'))
-            .padding({ left: ThemeConstants.SPACE_MD })
+          SectionHeader({ title: AppStrings.get(gateway ? 'llm_provider_gateways' : 'llm_provider_direct') })
           GroupedListSection({ inModal: true }) {
             ForEach(this.providers(gateway), (item: LlmProviderPreset, index: number) => {
               if (index > 0) {
@@ -1070,22 +1117,13 @@ export struct LlmSourceDetailPage {
   private ProviderPicker() {
     AppModalScaffold({
       title: AppStrings.get('llm_provider_choose'),
+      titleBottom: this.providerSearch.slot(this.getUIContext()),
       showConfirmAction: false,
       closeAction: () => {
         this.providerSheet = false
       },
       scroller: this.providerSheetScroller,
     }) {
-      ListItem() {
-        AppSearchField({
-          text: this.providerQuery,
-          placeholder: $r('app.string.llm_provider_search'),
-          useSystemMaterial: true,
-          onTextChange: (value: string) => {
-            this.providerQuery = value
-          },
-        })
-      }
       this.ProviderSection(false)
       this.ProviderSection(true)
       if (this.matchesProvider('llm_source_custom') ||
@@ -1122,6 +1160,7 @@ export struct LlmSourceDetailPage {
         value: this.editing.apiKey,
         inputType: InputType.Password,
         automaticInputFill: false,
+        inputHeight: ThemeConstants.COMPACT_FORM_INPUT_HEIGHT,
         hidePadding: true,
         isEnabled: !this.deleting,
         onInputBlur: () => {
@@ -1139,13 +1178,32 @@ export struct LlmSourceDetailPage {
       AppIconButton({
         icon: this.connectionIcon(),
         labelText: this.probeLabel(),
-        buttonSize: 48,
+        isEnabled: !this.deleting,
+        // Detection shares the native input surface height and aligns to its bottom.
+        buttonSize: ThemeConstants.COMPACT_FORM_INPUT_HEIGHT,
+        iconSize: ThemeConstants.FONT_SIZE_H2,
+        tint: $r('sys.color.font_primary'),
         loading: this.checking.includes(''),
         action: () => {
           this.inspectConnection()
         },
       })
     }.width('100%').alignItems(VerticalAlign.Bottom)
+  }
+
+  // Let ArkUI instantiate and update the icon through a named builder in the row's suffix slot.
+  @Builder
+  private CodexConnectionCheckButton() {
+    AppIconButton({
+      icon: this.connectionIcon(),
+      labelText: this.probeLabel(),
+      iconSize: ThemeConstants.FONT_SIZE_H2,
+      tint: $r('sys.color.font_primary'),
+      loading: this.checking.includes(''),
+      action: () => {
+        this.inspectConnection()
+      },
+    })
   }
 
   build() {
@@ -1176,7 +1234,8 @@ export struct LlmSourceDetailPage {
                 isEnabled: !this.deleting && !this.codexLoginBusy && !this.codexConnected,
                 action: () => {
                   this.getUIContext().getFocusController().clearFocus()
-                  this.providerQuery = ''
+                  this.providerSearch.keyword = ''
+                  this.providerSearch.seedSeq++
                   this.providerSheet = true
                 },
               })
@@ -1191,6 +1250,7 @@ export struct LlmSourceDetailPage {
                   placeholder: this.presetName().length > 0
                     ? this.presetName()
                     : $r('app.string.llm_source_name_hint'),
+                  inputHeight: ThemeConstants.COMPACT_FORM_INPUT_HEIGHT,
                   hidePadding: true,
                   isEnabled: !this.deleting,
                   onChange: (value: string) => {
@@ -1205,6 +1265,7 @@ export struct LlmSourceDetailPage {
                       label: $r('app.string.llm_source_base_url'),
                       value: this.editing.profile.baseUrl,
                       placeholder: 'https://api.openai.com/v1',
+                      inputHeight: ThemeConstants.COMPACT_FORM_INPUT_HEIGHT,
                       hidePadding: true,
                       isEnabled: !this.deleting,
                       onChange: (value: string) => {
@@ -1254,10 +1315,7 @@ export struct LlmSourceDetailPage {
             } else {
               ListItem() {
                 Column({ space: ThemeConstants.SPACE_XS }) {
-                  Text($r('app.string.llm_supported_apis'))
-                    .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-                    .fontColor($r('sys.color.font_secondary'))
-                    .padding({ left: ThemeConstants.SPACE_MD })
+                  SectionHeader({ title: $r('app.string.llm_supported_apis') })
                   GroupedListSection() {
                     ConciseListRow({
                       title: 'Chat Completions',
@@ -1324,14 +1382,7 @@ export struct LlmSourceDetailPage {
                     title: $r('app.string.llm_check_action'),
                     showChevron: false,
                     suffixBuilderParam: () => {
-                      AppIconButton({
-                        icon: this.connectionIcon(),
-                        labelText: this.probeLabel(),
-                        loading: this.checking.includes(''),
-                        action: () => {
-                          this.inspectConnection()
-                        },
-                      })
+                      this.CodexConnectionCheckButton()
                     },
                     action: () => {
                       this.inspectConnection()
@@ -1395,6 +1446,20 @@ export struct LlmSourceDetailPage {
                 })
               }
             }
+          }
+        } else if (this.loadFailed) {
+          ListItem() {
+            PageErrorState({
+              message: $r('app.string.reader_translation_settings_load_failed'),
+              expand: false,
+              retryAction: () => {
+                void this.load(this.sourceProfileId)
+              },
+            })
+          }
+        } else {
+          ListItem() {
+            PageLoadingState({ expand: false })
           }
         }
       }

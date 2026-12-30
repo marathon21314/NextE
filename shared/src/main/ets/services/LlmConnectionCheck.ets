@@ -1,21 +1,17 @@
 import { util } from '@kit.ArkTS'
 import { EhConstants } from '../constants/EhConstants'
-import { LlmModelRoutes } from '../model/LlmModelRoutes'
+import { LlmGenerationRoute, LlmModelRoutes } from '../model/LlmModelRoutes'
 import { findLlmProviderPreset, LlmProviderPreset } from '../model/LlmProviderPresets'
 import { LLM_SOURCE_TYPE_OPENAI_COMPATIBLE, LlmSourceConnection } from '../model/LlmSourceProfile'
 import { applyOpenAiSessionHeader, resolveOpenAiEndpoint } from '../network/OpenAiEndpoint'
 import { NetworkProbe, ProbeResponse, ProbeTransport, probeHttpError } from './LlmProbeTransport'
 import { AccountStatus, accountError, credentialPath, parseQuota } from './LlmQuota'
 import { LlmSourceProfileContract, MAX_LLM_MODEL_ID_CHARS } from './LlmSourceProfileContract'
-import { ResponsesTextProtocol } from './ResponsesTextProtocol'
+import { ChatCompletionsTextProtocol, OpenAiTextOutputError, ResponsesTextProtocol } from './ResponsesTextProtocol'
 
 interface Message {
   role: string
   content: string
-}
-
-interface Choice {
-  message?: Message
 }
 
 interface GeminiModel {
@@ -26,8 +22,6 @@ interface Envelope extends AccountStatus {
   is_available?: boolean
   data?: Object
   models?: GeminiModel[]
-  choices?: Choice[]
-  status?: string
 }
 
 interface KeyInfo {
@@ -105,14 +99,14 @@ export class LlmConnectionCheck {
     }
     let url: string = ''
     let body: string = ''
-    const protocol: string = LlmModelRoutes.api(p, model)
-    const responses: boolean = protocol === 'responses'
+    const route: LlmGenerationRoute = LlmModelRoutes.generation(p, model)
+    const responses: boolean = route.api === 'responses'
     try {
       if (LlmSourceProfileContract.canonicalText(model, MAX_LLM_MODEL_ID_CHARS) !== model ||
-        p.modelDisabled(model) || protocol.length === 0) {
+        p.modelDisabled(model) || route.api.length === 0) {
         return 'invalid'
       }
-      url = resolveOpenAiEndpoint(p.baseUrl, responses ? '/responses' : '/chat/completions')
+      url = resolveOpenAiEndpoint(route.baseUrl, responses ? '/responses' : '/chat/completions')
       const prompt: string = 'Reply only with OK.'
       const chat: ChatProbe = {
         model: model,
@@ -146,15 +140,15 @@ export class LlmConnectionCheck {
       if (result.error !== undefined || result.success === false) {
         return 'rejected'
       }
-      if (result.status !== undefined && result.status !== 'completed') {
-        return 'empty'
+      if (responses) {
+        ResponsesTextProtocol.extract(reply.body, false)
+      } else {
+        ChatCompletionsTextProtocol.extract(reply.body)
       }
-      const text: string | undefined = responses
-        ? ResponsesTextProtocol.extract(reply.body, false)
-        : result.choices?.[0]?.message?.content
-      return typeof text === 'string' && text.trim().length > 0 ? 'model' : 'empty'
-    } catch (_) {
-      return 'empty'
+      return 'model'
+    } catch (error) {
+      // A short probe that spends its budget reasoning cannot tell us whether this model translates.
+      return error instanceof OpenAiTextOutputError && error.kind === 'output_budget' ? 'budget' : 'empty'
     }
   }
 
