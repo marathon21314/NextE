@@ -1,4 +1,5 @@
-import { ReaderSettingOption, ReaderSettingsTabs, ReaderDisplaySettingsContent,
+import { ReaderPresetPanel } from './ReaderPresetPanel'
+import { ReaderLayoutPresets, ReaderLayoutPreset, ReaderSettingOption, ReaderSettingsTabs, ReaderDisplaySettingsContent,
   ReaderGallerySettings, READER_SUPER_RESOLUTION_INPUT_OPTIONS, connectReaderDisplay } from 'shared'
 import { HdsNavDestination, IconStyleMode } from '@kit.UIDesignKit'
 import { common } from '@kit.AbilityKit'
@@ -15,6 +16,7 @@ import {
   readerModeSymbol,
   ReaderBackgroundMode,
   ReaderImageScalingQuality,
+  ReaderPageGap,
   ReaderPageCropStrength,
   READER_SUPER_RESOLUTION_MAX_SOURCE_HEIGHT,
   ReaderSuperResolutionModel,
@@ -39,6 +41,8 @@ import {
   SettingsCheckedMenuItem,
 } from 'shared'
 
+const PAGE_GAPS: ReaderPageGap[] = ['none', 'compact', 'normal', 'wide']
+
 const PAGED_MODE_SETTING_KEYS: string[] = [
   'paged-settings_reader_double_page',
   'paged-settings_reader_spread_layout',
@@ -47,6 +51,7 @@ const PAGED_MODE_SETTING_KEYS: string[] = [
   'paged-settings_reader_tap_zone_invert',
   'paged-reader_crop_borders',
   'paged-settings_reader_crop_strength',
+  'paged-settings_reader_page_gap',
 ]
 
 const CONTINUOUS_MODE_SETTING_KEYS: string[] = [
@@ -56,6 +61,7 @@ const CONTINUOUS_MODE_SETTING_KEYS: string[] = [
   'continuous-settings_reader_crop_strength',
   'settings_reader_webtoon_width',
   'settings_reader_webtoon_turn_distance',
+  'settings_reader_continuous_page_gap',
 ]
 
 const LAYOUT_SETTING_KEYS: string[] = [
@@ -102,6 +108,7 @@ export struct ReaderSettingsPage {
   @Param sheetPresentation: boolean = false;
   @Param gallerySettings: ReaderGallerySettings | null = null
   @Local private resettingGallery: boolean = false
+  @Local private presetCount: number = -1
   @Local readMode: ReadModeState = connectReadMode();
   @Local installedSuperResolutionModels: string[] = [];
   @Local superResolutionModelsPanelShown: boolean = false;
@@ -690,6 +697,58 @@ export struct ReaderSettingsPage {
     }
   }
 
+  private pageGap(continuous: boolean): ReaderPageGap {
+    return continuous ? this.readMode.pageGapContinuous : this.readMode.pageGapPaged
+  }
+
+  private pageGapLabel(gap: ReaderPageGap): Resource {
+    if (gap === 'compact') return $r('app.string.settings_reader_page_gap_compact')
+    if (gap === 'normal') return $r('app.string.settings_reader_page_gap_normal')
+    if (gap === 'wide') return $r('app.string.settings_reader_page_gap_wide')
+    return $r('app.string.settings_reader_page_gap_none')
+  }
+
+  @Builder
+  private PageGapMenu(continuous: boolean, select: (action: () => void) => void) {
+    Menu() {
+      ForEach(PAGE_GAPS, (gap: ReaderPageGap) => {
+        SettingsCheckedMenuItem({
+          label: this.pageGapLabel(gap),
+          selected: this.pageGap(continuous) === gap,
+          selectAction: () => {
+            select((): void => {
+              void ReadModeSettings.setPageGap(this.context(), continuous, gap, this.gallerySettings)
+                .catch((): void => { this.settingsSaveFailed() })
+            })
+          },
+        })
+      })
+    }
+  }
+
+  @Builder
+  private PageGapOption(continuous: boolean, keys: string[], index: number, favoritesOnly: boolean) {
+    if (this.settingShown(keys[index], favoritesOnly)) {
+      if (!favoritesOnly || this.hasFavorite(keys.slice(0, index))) ListRowDivider()
+      ReaderSettingOption({ settingKey: keys[index], favoriteList: favoritesOnly,
+        longPressEnabled: this.gallerySettings !== null,
+        onFavorite: (value: string): void => { this.toggleFavorite(value) } }) {
+        ConciseListRow({
+          title: continuous ? $r('app.string.settings_reader_continuous_page_gap') :
+            $r('app.string.settings_reader_page_gap'),
+          subtitle: continuous ? $r('app.string.settings_reader_continuous_page_gap_hint') :
+            $r('app.string.settings_reader_page_gap_hint'),
+          trailingText: this.pageGapLabel(this.pageGap(continuous)),
+          trailingDropdown: true,
+          dropdownMenuEnabled: true,
+          dropdownMenuBuilder: (select: (action: () => void) => void) => {
+            this.PageGapMenu(continuous, select)
+          },
+        })
+      }
+    }
+  }
+
   @Builder
   private WebtoonOption(width: boolean, favoritesOnly: boolean) {
     if (this.settingShown(CONTINUOUS_MODE_SETTING_KEYS[width ? 4 : 5], favoritesOnly)) {
@@ -922,7 +981,11 @@ export struct ReaderSettingsPage {
                       this.setDoublePageEnabled(!this.readMode.doublePageEnabled)
                     }
                   },
+                  // SuffixSwitch also reports programmatic changes. Echoing the restored
+                  // value would recreate a gallery key after "follow global". Explicit
+                  // preset application bypasses these callbacks and writes all layout keys.
                   switchAction: (value: boolean) => {
+                    if (this.gallerySettings !== null && value === this.readMode.doublePageEnabled) return
                     if (this.doublePageAvailable()) {
                       this.setDoublePageEnabled(value)
                     }
@@ -961,6 +1024,7 @@ export struct ReaderSettingsPage {
                     this.setPageTurnAnimation(!this.readMode.pageTurnAnimation)
                   },
                   switchAction: (value: boolean) => {
+                    if (this.gallerySettings !== null && value === this.readMode.pageTurnAnimation) return
                     this.setPageTurnAnimation(value)
                   },
                 })
@@ -1012,6 +1076,7 @@ export struct ReaderSettingsPage {
                     this.setCropBordersPaged(!this.readMode.cropBordersPaged)
                   },
                   switchAction: (value: boolean) => {
+                    if (this.gallerySettings !== null && value === this.readMode.cropBordersPaged) return
                     this.setCropBordersPaged(value)
                   },
                 })
@@ -1034,6 +1099,7 @@ export struct ReaderSettingsPage {
                 })
               }
             }
+            this.PageGapOption(false, PAGED_MODE_SETTING_KEYS, 7, favoritesOnly)
           }
         }
       }
@@ -1092,6 +1158,7 @@ export struct ReaderSettingsPage {
                     this.setCropBordersContinuous(!this.readMode.cropBordersContinuous)
                   },
                   switchAction: (value: boolean) => {
+                    if (this.gallerySettings !== null && value === this.readMode.cropBordersContinuous) return
                     this.setCropBordersContinuous(value)
                   },
                 })
@@ -1116,6 +1183,7 @@ export struct ReaderSettingsPage {
             }
             this.WebtoonOption(true, favoritesOnly)
             this.WebtoonOption(false, favoritesOnly)
+            this.PageGapOption(true, CONTINUOUS_MODE_SETTING_KEYS, 6, favoritesOnly)
           }
         }
       }
@@ -1124,6 +1192,9 @@ export struct ReaderSettingsPage {
 
   @Builder
   private ModeSettingsListItems(favoritesOnly: boolean = false) {
+    if (!favoritesOnly && this.gallerySettings !== null) {
+      ListItem() { ReaderPresetPanel({ gallery: this.gallerySettings }) }
+    }
     if (!favoritesOnly || this.hasFavorite(LAYOUT_SETTING_KEYS)) {
       ListItem() {
         Column({ space: ThemeConstants.SPACE_XS }) {
@@ -1169,6 +1240,7 @@ export struct ReaderSettingsPage {
         this.setIndicator(option, !option.read(this.readMode))
       },
       switchAction: (value: boolean) => {
+        if (this.gallerySettings !== null && value === option.read(this.readMode)) return
         this.setIndicator(option, value)
       },
     })
@@ -1228,6 +1300,7 @@ export struct ReaderSettingsPage {
                     this.setFullscreen(!this.readMode.fullscreen)
                   },
                   switchAction: (value: boolean) => {
+                    if (this.gallerySettings !== null && value === this.readMode.fullscreen) return
                     this.setFullscreen(value)
                   },
                 })
@@ -1247,6 +1320,7 @@ export struct ReaderSettingsPage {
                     this.setKeepScreenOn(!this.readMode.keepScreenOn)
                   },
                   switchAction: (value: boolean) => {
+                    if (this.gallerySettings !== null && value === this.readMode.keepScreenOn) return
                     this.setKeepScreenOn(value)
                   },
                 })
@@ -1319,6 +1393,7 @@ export struct ReaderSettingsPage {
                     }
                   },
                   switchAction: (value: boolean) => {
+                    if (this.gallerySettings !== null && value === this.readMode.superResolutionEnabled) return
                     this.setSuperResolutionEnabled(value)
                   },
                 })
@@ -1433,6 +1508,7 @@ export struct ReaderSettingsPage {
                     this.setVolumeKeyTurn(!this.readMode.volumeKeyTurn)
                   },
                   switchAction: (value: boolean) => {
+                    if (this.gallerySettings !== null && value === this.readMode.volumeKeyTurn) return
                     this.setVolumeKeyTurn(value)
                   },
                 })
@@ -1537,6 +1613,14 @@ export struct ReaderSettingsPage {
 
   @Builder
   private SettingsListItems() {
+    ListItem() {
+      GroupedListSection() {
+        ConciseListRow({ title: AppStrings.get('reader_presets'),
+          trailingText: this.presetCount < 0 ? '' : this.presetCount === 0 ?
+            AppStrings.get('reader_preset_none') : String(this.presetCount),
+          action: (): void => { this.stack.pushPathByName('ReaderPresets', null) } })
+      }
+    }
     this.ModeSettingsListItems()
     this.GeneralSettingsListItems()
   }
@@ -1631,6 +1715,10 @@ export struct ReaderSettingsPage {
       })
       .onWillShow(() => {
         this.refreshFirstSecondaryDestination(this.stack)
+        // Re-read when returning from management, including after deleting the last preset.
+        void ReaderLayoutPresets.list(this.context()).then((items: ReaderLayoutPreset[]): void => {
+          this.presetCount = items.length
+        }).catch((): void => { this.presetCount = -1 })
         this.refreshSuperResolutionModels()
       })
     }

@@ -11,6 +11,12 @@ Allowed `Backup` values:
 - `localData`: included through the backup local-data section.
 - `excluded`: never exported by app-data backup.
 
+A complete encrypted snapshot replaces portable keys. Plaintext and partial restores retain
+missing settings, and WebDAV is applied only as a complete encrypted group.
+Successful local-data restores rebase sync clocks and retain tombstones. Failure recovery
+must instead restore physical rows, including local preview paths, clocks and tombstones.
+See `scripts/test_backup_roundtrip_parity.mjs` for the executable checks against this inventory.
+
 Allowed `Sync` values:
 
 - `excluded`: never synced.
@@ -34,6 +40,7 @@ Allowed `Sync` values:
 | StorageKeys.GALLERY_DETAIL_TRANSITION_MODE | setting | plaintext | excluded | Selected gallery-detail transition mode |
 | StorageKeys.READER_THUMBNAIL_TRANSITION_ENABLED | setting | plaintext | excluded | Reader thumbnail transition enabled |
 | shared/src/main/ets/state/ReaderDisplayState.ets#KEY_DISPLAY_SETTINGS | setting | plaintext | excluded | Reader display filters and brightness; transient previews are not stored |
+| reader.layoutPresets.v1[.<id>] | setting | plaintext | excluded | Ordered named layout snapshots. Count zero explicitly clears the list, missing in older backups preserves local presets |
 | reader.favoriteSettings.v1 | setting | plaintext | excluded | Shared list of favorite reader settings |
 | reader.gallery.v1.<gid>.* | setting | plaintext | excluded | Explicit reading-mode and display overrides for one gallery; absent fields inherit the global defaults |
 | StorageKeys.LIST_ITEM_FIXED_HEIGHT | setting | plaintext | excluded | List-row height mode |
@@ -72,6 +79,8 @@ Allowed `Sync` values:
 | StorageKeys.READING_AUTO_PAGE_SEC | setting | plaintext | excluded | Reader auto page interval |
 | StorageKeys.READING_PRELOAD_PAGES | setting | plaintext | excluded | Reader preload preference |
 | StorageKeys.READER_CONTINUATION_ENABLED | setting | plaintext | excluded | Reader continuation switch; pending handoffs are held in memory |
+| StorageKeys.READING_PAGE_GAP_PAGED | setting | plaintext | excluded | Page turns and split spread spacing |
+| StorageKeys.READING_PAGE_GAP_CONTINUOUS | setting | plaintext | excluded | Vertical continuous page spacing |
 | StorageKeys.READING_WEBTOON_WIDTH | setting | plaintext | excluded | Vertical continuous reader width percentage |
 | StorageKeys.READING_WEBTOON_TURN_DISTANCE | setting | plaintext | excluded | Vertical continuous reader page-turn distance percentage |
 | StorageKeys.READING_TAP_ZONE_LAYOUT | setting | plaintext | excluded | Reader tap-zone layout |
@@ -137,6 +146,8 @@ Allowed `Sync` values:
 | StorageKeys.COMMENT_TRANSLATION_DISPLAY_MODE | setting | plaintext | excluded | Comment translation setting |
 | StorageKeys.COMMENT_TRANSLATION_GOOGLE_ONLY | setting | plaintext | excluded | Comment translation setting |
 | StorageKeys.COMMENT_TRANSLATION_API_URL | setting | plaintext | excluded | Comment translation endpoint |
+| StorageKeys.COMMENT_TRANSLATION_LLM_REASONING_EFFORT | setting | plaintext | excluded | Comment reasoning effort |
+| StorageKeys.COMIC_TRANSLATION_LLM_REASONING_EFFORT | setting | plaintext | excluded | Comic reasoning effort |
 | StorageKeys.COMMENT_TRANSLATION_API_KEY | secret | encrypted-only | excluded | Comment translation credential |
 | StorageKeys.COMMENT_TRANSLATION_MODEL | setting | plaintext | excluded | Comment translation model |
 | StorageKeys.COMMENT_TRANSLATION_LLM_SOURCE_PROFILE | setting | plaintext | excluded | Shared LLM source selected by comment translation; a missing referenced profile remains explicitly unconfigured |
@@ -217,6 +228,7 @@ Allowed `Sync` values:
 | eh_page_cache | cache | excluded | excluded | EH page payload cache |
 | comment_translation_cache | cache | excluded | excluded | Comment translation cache |
 | comic_translation_document_cache | cache | excluded | excluded | Bounded generated normalized page documents; no raw response, image, credential, or user edits |
+| reader_page_bookmarks | local-data | localData | excluded | Active page identities only. Omitted in old backups. Device thumbnails and tombstones stay local. |
 | gallery_read_progress | local-data | localData | WebDAV+HuaweiCloud | Durable reader progress |
 | viewed_history | local-data | localData | WebDAV+HuaweiCloud | Durable viewed history |
 | local_favorites | local-data | localData | WebDAV+HuaweiCloud | Durable local favorites |

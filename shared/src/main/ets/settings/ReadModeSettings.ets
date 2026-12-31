@@ -1,7 +1,9 @@
+import { ReaderLayoutPresets, commitReaderValues } from './ReaderLayoutPresets'
 import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
 import {
   connectReadMode,
+  normalizePageGap,
   ReadColumnMode,
   ReadMode,
   isContinuousReadMode,
@@ -101,6 +103,42 @@ export class ReadModeSettings {
       200,
       Math.min(READER_SUPER_RESOLUTION_MAX_SOURCE_HEIGHT, Math.round(value / 100) * 100),
     )
+  }
+
+  // Koma PRESET_LAYOUT_KEYS maps to NextE's combined direction/mode and separate crop controls.
+  // Always write every layout key, including equal global values. No template ID binds a gallery.
+  static applyPreset(context: common.UIAbilityContext, scope: ReaderGallerySettings, id: string): Promise<void> {
+    return ReaderLayoutPresets.ordered(async (): Promise<void> => {
+      await ReadModeSettings.prepareGallery(context, scope)
+      const store = await preferences.getPreferences(context, StorageKeys.STORE_SETTINGS)
+      const items = ReaderLayoutPresets.decode(store.getAllSync() as Record<string, preferences.ValueType>)
+      const item = items.find((preset): boolean => preset.id === id)
+      if (!item) throw new Error('Missing preset')
+      const layout = item.layout
+      const values: Record<string, preferences.ValueType> = {}
+      values[scope.prefix + StorageKeys.READING_DIRECTION] = layout.mode
+      values[scope.prefix + StorageKeys.READING_DOUBLE_PAGE] = layout.doublePageEnabled
+      values[scope.prefix + StorageKeys.READING_SPREAD_LAYOUT] = layout.spreadLayoutMode
+      values[scope.prefix + StorageKeys.READING_PAGE_GAP_PAGED] = layout.pageGapPaged
+      values[scope.prefix + StorageKeys.READING_PAGE_GAP_CONTINUOUS] = layout.pageGapContinuous
+      values[scope.prefix + StorageKeys.READING_WEBTOON_WIDTH] = layout.webtoonWidth
+      values[scope.prefix + StorageKeys.READING_CROP_BORDERS_PAGED] = layout.cropBordersPaged
+      values[scope.prefix + StorageKeys.READING_CROP_BORDERS_CONTINUOUS] = layout.cropBordersContinuous
+      values[scope.prefix + StorageKeys.READING_CROP_STRENGTH_PAGED] = layout.cropStrengthPaged
+      values[scope.prefix + StorageKeys.READING_CROP_STRENGTH_CONTINUOUS] = layout.cropStrengthContinuous
+      commitReaderValues(store, values)
+      scope.mode.mode = layout.mode
+      scope.mode.doublePageEnabled = layout.doublePageEnabled
+      scope.mode.spreadLayoutMode = layout.spreadLayoutMode
+      scope.mode.pageGapPaged = layout.pageGapPaged
+      scope.mode.pageGapContinuous = layout.pageGapContinuous
+      scope.mode.webtoonWidth = layout.webtoonWidth
+      scope.mode.cropBordersPaged = layout.cropBordersPaged
+      scope.mode.cropBordersContinuous = layout.cropBordersContinuous
+      scope.mode.cropStrengthPaged = layout.cropStrengthPaged
+      scope.mode.cropStrengthContinuous = layout.cropStrengthContinuous
+      scope.hasOverrides = true
+    })
   }
 
   static prepareGallery(context: common.UIAbilityContext, scope: ReaderGallerySettings): Promise<void> {
@@ -237,6 +275,8 @@ export class ReadModeSettings {
       state.preloadPages = ReadModeSettings.normalizePreloadPages(preloadPages)
       state.volumeKeyTurn = volumeKeyTurn
       state.volumeKeyTurnReady = true
+      state.pageGapPaged = normalizePageGap(read(StorageKeys.READING_PAGE_GAP_PAGED, 'none') as string)
+      state.pageGapContinuous = normalizePageGap(read(StorageKeys.READING_PAGE_GAP_CONTINUOUS, 'none') as string)
       state.webtoonWidth = ReadModeSettings.normalizeWebtoonPercent(
         read(StorageKeys.READING_WEBTOON_WIDTH, 100) as number, 20, 10, 100)
       state.webtoonTurnDistance = ReadModeSettings.normalizeWebtoonPercent(
@@ -408,6 +448,22 @@ export class ReadModeSettings {
     } catch (error) {
       DiagnosticLogger.warn('settings', 'read_preload_pages_save_failed', (error as Error).message)
     }
+  }
+
+  static async setPageGap(context: common.UIAbilityContext, continuous: boolean, value: string,
+    scope: ReaderGallerySettings | null = null): Promise<void> {
+    const normalized = normalizePageGap(value)
+    const key = continuous ? StorageKeys.READING_PAGE_GAP_CONTINUOUS : StorageKeys.READING_PAGE_GAP_PAGED
+    if (scope !== null) {
+      await scope.write(context, key, normalized)
+    } else {
+      const store = await preferences.getPreferences(context, StorageKeys.STORE_SETTINGS)
+      store.putSync(key, normalized)
+      store.flushSync()
+    }
+    const state = scope?.mode ?? connectReadMode()
+    if (continuous) state.pageGapContinuous = normalized
+    else state.pageGapPaged = normalized
   }
 
   private static normalizeWebtoonPercent(value: number, min: number, step: number, fallback: number): number {

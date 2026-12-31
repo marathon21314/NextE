@@ -1461,6 +1461,50 @@
       "value": "Wait for the current image to load"
     },
     {
+      "name": "page_bookmarks",
+      "value": "页书签"
+    },
+    {
+      "name": "page_bookmark_action",
+      "value": "页书签"
+    },
+    {
+      "name": "page_bookmark_add",
+      "value": "收藏此页"
+    },
+    {
+      "name": "page_bookmark_remove",
+      "value": "取消收藏此页"
+    },
+    {
+      "name": "page_bookmark_jump",
+      "value": "跳转至该页"
+    },
+    {
+      "name": "page_bookmark_empty",
+      "value": "暂无页书签"
+    },
+    {
+      "name": "page_bookmark_selected",
+      "value": "已选 %s"
+    },
+    {
+      "name": "page_bookmark_done",
+      "value": "完成"
+    },
+    {
+      "name": "page_bookmark_failed",
+      "value": "页书签操作失败"
+    },
+    {
+      "name": "page_bookmark_left",
+      "value": "左页"
+    },
+    {
+      "name": "page_bookmark_right",
+      "value": "右页"
+    },
+    {
       "name": "reader_image_block_mark",
       "value": "Block current image"
     },
@@ -2167,6 +2211,42 @@
     {
       "name": "backup_encrypted_hint",
       "value": "Enter the password used when exporting."
+    },
+    {
+      "name": "backup_failure_title",
+      "value": "Restore failed"
+    },
+    {
+      "name": "backup_failure_plaintext",
+      "value": "A plaintext backup contains credentials. No changes were made."
+    },
+    {
+      "name": "backup_failure_sync",
+      "value": "Could not pause sync. No changes were made."
+    },
+    {
+      "name": "backup_failure_snapshot",
+      "value": "Could not save the current data before restoring."
+    },
+    {
+      "name": "backup_failure_webdav",
+      "value": "Could not save the WebDAV credentials."
+    },
+    {
+      "name": "backup_failure_reapply",
+      "value": "Could not apply the restored settings."
+    },
+    {
+      "name": "backup_failure_write",
+      "value": "Could not write the backup data."
+    },
+    {
+      "name": "backup_failure_rollback",
+      "value": "Rollback was incomplete. Check your local data before syncing."
+    },
+    {
+      "name": "backup_failure_reverted",
+      "value": "The previous data was restored."
     },
     {
       "name": "backup_restore_confirm_title",
@@ -5689,6 +5769,74 @@
       "value": "Strength"
     },
     {
+      "name": "reader_presets",
+      "value": "Reading presets"
+    },
+    {
+      "name": "reader_preset_apply",
+      "value": "Apply preset"
+    },
+    {
+      "name": "reader_preset_save",
+      "value": "Save current layout as a new preset…"
+    },
+    {
+      "name": "reader_preset_none",
+      "value": "No presets"
+    },
+    {
+      "name": "reader_preset_new",
+      "value": "New reading preset"
+    },
+    {
+      "name": "reader_preset_name",
+      "value": "Preset name"
+    },
+    {
+      "name": "reader_preset_rename",
+      "value": "Rename preset"
+    },
+    {
+      "name": "reader_preset_delete",
+      "value": "Delete preset?"
+    },
+    {
+      "name": "reader_preset_delete_hint",
+      "value": "Books using this layout will keep their settings."
+    },
+    {
+      "name": "reader_preset_empty",
+      "value": "Open a book and go to Settings › Layout to save your first preset."
+    },
+    {
+      "name": "reader_preset_limit",
+      "value": "Use up to %s characters"
+    },
+    {
+      "name": "reader_preset_saved",
+      "value": "Preset saved"
+    },
+    {
+      "name": "reader_preset_applied",
+      "value": "Preset applied"
+    },
+    {
+      "name": "reader_preset_failed",
+      "value": "Couldn’t update presets"
+    },
+    {
+      "name": "reader_preset_width",
+      "value": "Width %s%"
+    },
+    {
+      "name": "reader_preset_gap",
+      "value": "Spacing %s"
+    },
+    {
+      "name": "reader_preset_trim",
+      "value": "Trim margins"
+    },
+    {
       "name": "reader_settings_tab_mode",
       "value": "Layout"
     },
@@ -5787,6 +5935,38 @@
     {
       "name": "settings_reader_tap_zone_menu_only",
       "value": "Menu only"
+    },
+    {
+      "name": "settings_reader_page_gap",
+      "value": "Page gap"
+    },
+    {
+      "name": "settings_reader_page_gap_hint",
+      "value": "Spacing during page turns and between separate pages in two-page view"
+    },
+    {
+      "name": "settings_reader_continuous_page_gap",
+      "value": "Vertical scroll page gap"
+    },
+    {
+      "name": "settings_reader_continuous_page_gap_hint",
+      "value": "Spacing between adjacent pages when scrolling vertically"
+    },
+    {
+      "name": "settings_reader_page_gap_none",
+      "value": "Seamless"
+    },
+    {
+      "name": "settings_reader_page_gap_compact",
+      "value": "Compact"
+    },
+    {
+      "name": "settings_reader_page_gap_normal",
+      "value": "Standard"
+    },
+    {
+      "name": "settings_reader_page_gap_wide",
+      "value": "Wide"
     },
     {
       "name": "settings_reader_webtoon_width",
