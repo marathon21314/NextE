@@ -1,4 +1,5 @@
-import { PageBookmark, PageBookmarkChanges, pageBookmarkChanges, PageBookmarkRepository, PageBookmarkGallery } from 'shared'
+import { connectReadMode, ReadModeState, connectSecuritySettings, SecuritySettingsState,
+  PageBookmark, PageBookmarkChanges, pageBookmarkChanges, PageBookmarkRepository, PageBookmarkGallery } from 'shared'
 import { GalleryActionStripRail } from '../components/GalleryActionRail'
 import { GalleryDetailActionRail } from '../components/GalleryCenteredActionRail'
 import { appMenuOptions, ReaderTrialEntryRelay } from 'shared'
@@ -353,6 +354,8 @@ export struct GalleryDetailPage {
   @Local themeDisplay: ThemeDisplayState = connectThemeDisplay();
   private followTouchState: ActionFollowTouchState = ActionFollowTouchTracker.initialState();
   @Local private pageBookmarks: PageBookmark[] = []
+  @Local private security: SecuritySettingsState = connectSecuritySettings()
+  @Local private readMode: ReadModeState = connectReadMode()
   @Local private bookmarkChanges: PageBookmarkChanges = pageBookmarkChanges
   private pendingBookmark: PageBookmark | null = null
   @Local detailSheetShown: boolean = false;
@@ -733,10 +736,10 @@ export struct GalleryDetailPage {
   private async refreshPageBookmarks(): Promise<void> {
     if (this.detailDisposed || this.bookmarkChanges.restoring) return
     const gid = this.params.gid
-    const revision = this.bookmarkChanges.revision
+    const restore = PageBookmarkRepository.restoreRevision
     try {
       const rows = await PageBookmarkRepository.list(this.ctx(), gid)
-      if (!this.detailDisposed && gid === this.params.gid && revision === this.bookmarkChanges.revision &&
+      if (!this.detailDisposed && gid === this.params.gid && restore === PageBookmarkRepository.restoreRevision &&
         !this.bookmarkChanges.restoring) this.pageBookmarks = rows
     } catch (_) {
       DiagnosticLogger.warn('gallery', 'page_bookmarks_unavailable', 'local read failed')
@@ -1558,7 +1561,9 @@ export struct GalleryDetailPage {
           if (kind === DETAIL_SHEET_BOOKMARKS) {
             const mark = this.pendingBookmark
             this.pendingBookmark = null
-            if (mark && !this.detailDisposed && mark.gid === this.params.gid) this.openReader(mark.pageIndex)
+            if (mark && this.bookmarkAccessible() && this.pageBookmarks.some((item: PageBookmark): boolean =>
+              item.gid === mark.gid && item.pageIndex === mark.pageIndex && item.pageKey === mark.pageKey &&
+              item.updatedAt === mark.updatedAt && item.gid === this.params.gid)) this.openReader(mark.pageIndex)
           }
         }
       },
@@ -2630,6 +2635,7 @@ export struct GalleryDetailPage {
   @Builder
   private DownloadUpgradeSheet() {
     AppModalScaffold({
+      expandable: true,
       title: $r('app.string.download_upgrade_choose'),
       showConfirmAction: false,
       closeAction: () => {
@@ -2844,14 +2850,22 @@ export struct GalleryDetailPage {
     }
   }
 
+  private bookmarkAccessible(): boolean {
+    return !this.detailDisposed && !this.bookmarkChanges.restoring && !this.security.locked &&
+      !this.security.authenticating && !this.safeMode.restricted()
+  }
+
   @Builder
   private DetailSheet() {
     if (this.detailSheetKind === DETAIL_SHEET_BOOKMARKS) {
       PageBookmarkGallery({
+        active: this.isDetailSheetActive(DETAIL_SHEET_BOOKMARKS) && this.bookmarkAccessible(),
+        blurEnabled: this.readMode.controlBlur,
         marks: this.pageBookmarks,
         close: (): void => { this.closeDetailSheet() },
         openPage: (mark: PageBookmark): void => {
-          if (mark.gid !== this.params.gid || this.bookmarkChanges.restoring) return
+          if (mark.gid !== this.params.gid || !this.bookmarkAccessible() ||
+            !this.isDetailSheetActive(DETAIL_SHEET_BOOKMARKS)) return
           this.pendingBookmark = mark
           this.closeDetailSheet()
         },
@@ -3709,7 +3723,10 @@ export struct GalleryDetailPage {
         SymbolGlyph(icon)
           .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
           .fontColor([enabled ? ThemeConstants.BRAND_PRIMARY : $r('sys.color.font_secondary')])
-        Text(label)
+        // The sheet anchor survives a 1 → 2 change. Read the live count here
+        // instead of retaining the by-value builder label from its first mount.
+        Text(kind === DETAIL_SHEET_BOOKMARKS ?
+          AppStrings.get('page_bookmarks') + ' (' + this.pageBookmarks.length + ')' : label)
           .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
           .fontWeight(FontWeight.Medium)
           .fontColor(enabled ? ThemeConstants.BRAND_PRIMARY : $r('sys.color.font_secondary'))
@@ -3787,7 +3804,7 @@ export struct GalleryDetailPage {
         // Keep the native sheet anchor alive until the empty state has been dismissed.
         if (this.pageBookmarks.length > 0 || this.isDetailSheetActive(DETAIL_SHEET_BOOKMARKS)) {
           this.DetailSheetActionChip($r('sys.symbol.bookmark'),
-            AppStrings.get('page_bookmarks') + ' (' + this.pageBookmarks.length + ')', true,
+            $r('app.string.page_bookmarks'), true,
             DETAIL_SHEET_BOOKMARKS, (): void => { this.openDetailSheet(DETAIL_SHEET_BOOKMARKS) })
         }
         this.DetailActionChip($r('sys.symbol.magnifyingglass'), $r('app.string.detail_similar'), true, () => {

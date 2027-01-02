@@ -244,8 +244,11 @@ const hostMethod = name => hostOwner.members.find(node => node.name?.text === na
   const { ReaderLayoutPresets: presets, ReaderLayout } = dependencies
   const initial = new Map(values)
   const saved = new ReaderLayout(reopened.mode)
-  const [a] = await presets.create({}, '  单页  ', saved)
-  const [, b] = await presets.create({}, '双页', { ...saved, doublePageEnabled: true, pageGapPaged: 'none' })
+  // The v1 snapshots shipped before scale and start had exactly ten overrides.
+  // Exercise that format separately so an old backup cannot reset either new preference.
+  const { imageScaleType, zoomStart, ...legacy } = saved
+  const [a] = await presets.create({}, '  单页  ', legacy)
+  const [, b] = await presets.create({}, '双页', { ...legacy, doublePageEnabled: true, pageGapPaged: 'none' })
   await assert.rejects(presets.rename({}, a.id, ' '.repeat(4)))
   await assert.rejects(presets.rename({}, a.id, 'x'.repeat(33)))
   await presets.rename({}, a.id, 'x'.repeat(32))
@@ -285,21 +288,81 @@ const hostMethod = name => hostOwner.members.find(node => node.name?.text === na
   await ReadModeSettings.restore({}, same)
   assert.equal(same.hasOverrides, false)
   assert.deepEqual(gaps(same.mode), gaps(globalMode))
+  assert.equal(same.mode.imageLongPressEnabled, true)
+  await ReadModeSettings.setImageLongPressEnabled({}, false)
+  await ReadModeSettings.restore({}, same)
+  assert.equal(same.mode.imageLongPressEnabled, false)
+  // Koma ReaderPreferenceColumns.PRESET_LAYOUT_KEYS adds both fields to new snapshots.
+  // A preset explicitly pins even equal values. Later global changes must not leak through.
+  const layout = new ReaderLayout(same.mode)
+  layout.imageScaleType = 3
+  layout.zoomStart = 2
+  const named = (await presets.create({}, '放大', layout)).find(item => item.name === '放大')
+  await ReadModeSettings.setImageScaleType({}, 3)
+  await ReadModeSettings.setZoomStart({}, 2)
+  await ReadModeSettings.applyPreset({}, same, named.id)
+  const pinned = new Map([...values].filter(([key]) => key.startsWith(same.prefix)))
+  assert.equal(pinned.size, 12)
+  assert.equal(pinned.get(same.prefix + 'reading.imageScaleType'), 3)
+  assert.equal(pinned.get(same.prefix + 'reading.zoomStart'), 2)
+  await ReadModeSettings.setImageScaleType({}, 6)
+  await ReadModeSettings.setZoomStart({}, 4)
+  const pinnedBook = new ReaderGallerySettings('42')
+  await ReadModeSettings.restore({}, pinnedBook)
+  assert.deepEqual(new ReaderLayout(pinnedBook.mode), layout)
+  await ReadModeSettings.setImageLongPressEnabled({}, true, pinnedBook)
+  await ReadModeSettings.applyPreset({}, pinnedBook, b.id)
+  assert.deepEqual([pinnedBook.mode.imageScaleType, pinnedBook.mode.zoomStart], [3, 2])
+  await ReadModeSettings.setPreloadPages({}, 13, pinnedBook)
+  await ReadModeSettings.setPreloadWifiOnly({}, true, pinnedBook)
+  await ReadModeSettings.setDoubleTapIntervalMs({}, 150, pinnedBook)
+  await ReadModeSettings.setControlBlur({}, false, pinnedBook)
+  await ReadModeSettings.setDoubleTapZoomEnabled({}, false, pinnedBook)
+  await ReadModeSettings.setVolumeKeyReverse({}, true, pinnedBook)
+  await ReadModeSettings.setSmartKeyPageTurnEnabled({}, false, pinnedBook)
+  await ReadModeSettings.setEyeGazePageTurnEnabled({}, true, pinnedBook)
+  const inputOptions = mode => [mode.doubleTapZoomEnabled, mode.volumeKeyReverse,
+    mode.smartKeyPageTurnEnabled, mode.eyeGazePageTurnEnabled]
+  assert.deepEqual(inputOptions(pinnedBook.mode), [false, true, false, true])
+  const cropData = JSON.stringify(Array.from({ length: 120 }, (_, i) => ({ id: i, left: 0.1 })))
+  await pinnedBook.saveManualCrop({}, cropData)
+  const changed = new ReaderGallerySettings('42')
+  await ReadModeSettings.restore({}, changed)
+  assert.deepEqual(inputOptions(changed.mode), [false, true, false, true])
+  assert.equal(changed.mode.imageLongPressEnabled, true)
+  assert.deepEqual([changed.mode.preloadPages, changed.mode.preloadWifiOnly, changed.mode.doubleTapIntervalMs,
+    changed.mode.controlBlur, changed.manualCropData], [10, true, 150, false, cropData])
+  store.flushSync = fail
+  await assert.rejects(changed.saveManualCrop({}, ''), /disk full/)
+  await ReadModeSettings.restore({}, changed)
+  assert.equal(changed.manualCropData, cropData)
+  await changed.reset({})
+  assert.equal(changed.manualCropData, '')
+  await ReadModeSettings.restore({}, changed)
+  assert.equal(changed.manualCropData, '')
+  assert.deepEqual(new ReaderLayout(changed.mode), new ReaderLayout(globalMode))
+  assert.deepEqual(inputOptions(changed.mode), [true, false, true, false])
+  assert.equal(changed.mode.imageLongPressEnabled, false)
+  assert.deepEqual([changed.mode.preloadPages, changed.mode.preloadWifiOnly, changed.mode.doubleTapIntervalMs,
+    changed.mode.controlBlur], [2, false, 300, true])
   console.log('PASS named presets: save, order, rename, explicit overrides, isolated reopen, reset and failure rollback')
 }
 
 const { ReaderUnitKey } = require(path.join(root, 'third_party/reader-kit/tests/load-core.cjs'))('ReaderSession')
-function observationHost() {
+const { ReaderInputPort } = require(path.join(root, 'third_party/reader-kit/tests/load-core.cjs'))('ReaderInputPort')
+function observationHost(bindings = {}) {
   const writes = [], ready = [], geometry = [], flushed = []
   class Empty { close() {} }
   const exported = {}
   vm.runInNewContext(ts.transpileModule(`export class Host { ${[
     'resetObservedSessionTracking', 'observeReaderPosition', 'persistObserved', 'aboutToAppear', 'aboutToDisappear',
+    'volumeAdmitted', 'smartKeyAdmitted', 'turnInputActive', 'readerInputActive', 'readerUnlocked', 'gazeAdmitted', 'gazeRequested',
+    'currentCropPolicy', 'manualCropMode', 'initialCropBorders', 'cropStrength', 'writableBookmarks',
   ].map(hostMethod).join('\n')} }`, { compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020,
   } }).outputText, {
     exports: exported, ReaderUnitKey,
-    ReaderKeepScreenOn: Empty, NextEReaderLabAdapter: Empty, ReaderSystemImageSaveHost: Empty,
+    NextEReaderCropPolicy: Empty, ReaderKeepScreenOn: Empty, NextEReaderLabAdapter: Empty, ReaderSystemImageSaveHost: Empty,
     ReaderMediaActions: Empty, NextEReaderImageBlockProvider: Empty, NextEReaderSuperResolutionProvider: Empty,
     NextEReaderTranslationProvider: Empty, NextEReaderSourcePreloadHost: Empty, NextEBookmarkSession: Empty,
     connectNextEReaderTranslationProbe: () => ({ bindAction() {} }),
@@ -310,7 +373,7 @@ function observationHost() {
       setIndex: (_context, work, index) => writes.push([work, index]),
       flush: () => flushed.push(true),
     },
-    console,
+    console, ...bindings,
   })
   const host = new exported.Host()
   Object.assign(host, {
@@ -322,7 +385,9 @@ function observationHost() {
     readerDisplay: { async load() {} }, statusBarContrast: { cancel() {} },
     currentSourceIndex: -1, translationAutoEnabled: false, translationPreferenceRevision: 0,
     normalEntryGeometryLogged: false, persistedObservedUnit: null, persistedObservedSourceIndex: -1,
+    gazePageTurn: { onStateChange() {}, dispose() {} }, smartKey: new Empty(), syncPreloadNetwork() {},
     managesTrialWindow: false, enhancementInteractionTimer: -1, volumeKeys: { close() {} },
+    volumeInput: new ReaderInputPort(), input: new ReaderInputPort(),
     getUIContext: () => ({ getHostContext: () => ({ applicationInfo: { debug: false } }) }),
     logNormalEntryGeometry: stage => geometry.push(stage), initializeSession() {}, clearSystemEntryWindowPresentation() {},
     updateStatusBarContrast() {}, restoreReaderBrightness() {},
@@ -331,6 +396,121 @@ function observationHost() {
     unit: new ReaderUnitKey('eh', work, work), sourceIndexHint: index, y,
   } })
   return { host, writes, ready, geometry, flushed, position }
+}
+{
+  // Use the host's live crop callbacks for all three assets. File headers
+  // and model outputs are supplied locally without a camera or service.
+  const load = require(path.join(root, 'third_party/reader-kit/tests/load-core.cjs'))
+  const kit = { ...load('ReaderContent'), ...load('ReaderSession'), ...load('ReaderImageCrop'),
+    ...load('ReaderImageInformation'), ...load('ReaderProcessingCoordinator') }
+  const detections = []
+  const deps = {
+    '@reader-kit/core': kit, '@reader-kit/ui': { ReaderFileInformation: class {} },
+    '@kit.CoreFileKit': {}, '@kit.ArkData': {}, '@kit.ShareKit': {}, '../viewmodel/ReaderViewModel': {},
+    './NextEReaderFailure': {}, '@kit.ImageKit': { image: { createImageSource: () => ({
+      async getImageInfo() { return { size: { width: 900, height: 1200 } } }, async release() {},
+    }) } },
+    './NextEReaderTranslationProbe': { connectNextEReaderTranslationProbe: () => ({
+      deliver() {}, result: () => '/cache/translated.png', async pauseBeforeResult() {}, unavailable: () => false,
+    }) },
+    shared: {
+      DiagnosticLogger: { info() {} },
+      ReaderPageCropService: { async detectFile(file, strength) {
+        detections.push([file, strength])
+        return new kit.ReaderImageCropBounds(.05)
+      } },
+      ReaderSuperResolutionTaskPriority: { CURRENT: 0 },
+      async readerSuperResolutionProcess() { return { applied: true, filePath: '/cache/enhanced.jpg' } },
+      readerSuperResolutionReleaseOwner() {},
+    },
+  }
+  const read = file => compile(fs.readFileSync(path.join(root, file + '.ets'), 'utf8'), deps)
+  const lab = name => read('feature/reader/src/main/ets/lab/' + name)
+  const manual = lab('../model/ReaderManualCrop')
+  deps['../model/ReaderManualCrop'] = manual
+  const crop = lab('NextEReaderCropSource')
+  deps['./NextEReaderCropSource'] = crop
+  const sr = lab('NextEReaderSuperResolutionProvider'), translation = lab('NextEReaderTranslationProvider')
+  const { host } = observationHost({ ...modes, ...read('third_party/reader-kit/reader-ui/src/main/ets/ReaderCropPolicy'),
+    ...crop, ...lab('NextEReaderLabAdapter'), ...sr, ...translation })
+  host.aboutToAppear()
+  host.request.preferencesReadWrite = true
+  host.entryParams = { readerSettings: {} }
+  host.manualCrop = new manual.NextEReaderManualCrop()
+  host.manualCropRevision = 0
+  host.readMode = { mode: modes.ReadMode.RTL, cropBordersPaged: true, cropBordersContinuous: true,
+    cropStrengthPaged: 'conservative', cropStrengthContinuous: 'strong' }
+  const page = new kit.ReaderPage(host.unitKey, 'page', 0)
+  const token = new kit.ReaderCancellation()
+  host.adapter.pages.set(page.key, { imageUrl: 'file:///cache/page.jpg', copy() { return this } })
+  host.adapter.localUnits.set('123', { archiveSource: null, source: { variant: 'original' } })
+  host.preloadProcessingSource = async () => new kit.ReaderAsset('file:///cache/page.jpg')
+  host.enhancementTargetWidth = () => 900
+  host.superResolutionConfiguration = () => new sr.NextEReaderSuperResolutionConfiguration(true, 'model', 'cpu', 1200)
+  host.translationConfiguration = () => new translation.NextEReaderTranslationConfiguration(true, 'local', 'zh-CN', 'auto', 1)
+  const assets = [await host.adapter.load(page, 'original', token, false)]
+  for (const [variant, config] of [['enhanced', host.superResolutionConfiguration()], ['translated', host.translationConfiguration()]]) {
+    const plan = await host.translationProviderRef.prepareVariant(page, variant, config.identity(), token)
+    assets.push(await plan.load(token, false))
+  }
+  const before = host.currentCropPolicy()
+  assert.ok(before.enabled && before.available)
+  for (const asset of assets) await asset.crop.read()
+  host.readMode.mode = modes.ReadMode.HORIZONTAL_CONTINUOUS_RTL
+  assert.notEqual(host.currentCropPolicy().sourceRevision, before.sourceRevision)
+  for (const asset of assets) await asset.crop.read()
+  assert.deepEqual(detections, ['conservative', 'strong'].flatMap(strength =>
+    ['/cache/page.jpg', '/cache/enhanced.jpg', '/cache/translated.png'].map(file => [file, strength])))
+  host.readMode.mode = modes.ReadMode.RTL
+  host.readMode.cropBordersPaged = false
+  assert.equal(host.currentCropPolicy().enabled, false)
+  for (const asset of assets) assert.equal((await asset.crop.read()).applied(), false)
+  const edits = new manual.NextEReaderCropEdits()
+  edits.pages.set(page.key, new manual.NextEReaderCropRule(new kit.ReaderImageCropBounds(.1), .75))
+  host.manualCrop.apply('123', edits)
+  host.manualCropRevision++
+  assert.equal(host.currentCropPolicy().enabled, true)
+  host.readMode.cropBordersPaged = true
+  assert.notEqual(host.currentCropPolicy().sourceRevision, before.sourceRevision)
+  for (const asset of assets) {
+    assert.equal((await asset.crop.read()).left, .1)
+    asset.release()
+  }
+  assert.equal(detections.length, 6)
+  console.log('PASS currentCropPolicy and local, enhanced, translated assets share live strength and manual override')
+}
+{
+  const { host } = observationHost()
+  host.aboutToAppear()
+  Object.assign(host, { session: {}, entryPhase: 'ready', manualCropTarget: null,
+    bookmarkChanges: { restoring: false },
+    securitySettings: { locked: false, authenticating: false }, safeMode: { restricted: () => false },
+    readMode: { volumeKeyTurnReady: true, volumeKeyTurn: true, smartKeyPageTurnEnabled: true,
+      restoreResult: 'applied', eyeGazePageTurnEnabled: true } })
+  const moves = []
+  host.input.connect(intent => moves.push(intent) > 0)
+  assert.equal(host.volumeInput.move('next'), true)
+  assert.equal(host.smartKeyAdmitted(), true)
+  assert.equal(host.gazeAdmitted(), true)
+  assert.equal(host.writableBookmarks(), true)
+  host.bookmarkChanges.restoring = true
+  assert.equal(host.writableBookmarks(), false)
+  host.bookmarkChanges.restoring = false
+  for (const state of [{ readerSettingsSheetShown: true }, { bookmarkSheetShown: true }, { manualCropTarget: {} },
+    { securitySettings: { authenticating: true } }, { securitySettings: { locked: true } },
+    { safeMode: { restricted: () => true } }]) {
+    const key = Object.keys(state)[0], previous = host[key]
+    Object.assign(host, state)
+    assert.equal(host.volumeInput.move('next'), false)
+    assert.equal(host.smartKeyAdmitted(), false)
+    assert.equal(host.gazeAdmitted(), false)
+    if (state.securitySettings || state.safeMode) assert.equal(host.writableBookmarks(), false)
+    host[key] = previous
+  }
+  host.turnAssistMenuShown = true
+  assert.equal(host.volumeInput.move('previous'), false)
+  assert.equal(host.smartKeyAdmitted(), false)
+  assert.deepEqual(moves, ['next'])
 }
 {
   const f = observationHost()

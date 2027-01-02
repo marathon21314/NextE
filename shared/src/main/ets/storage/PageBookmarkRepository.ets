@@ -23,8 +23,9 @@ function validPageKey(gid: string, key: string): boolean {
 }
 
 export class PageBookmarkRepository {
-  private static writes: Promise<void> = Promise.resolve()
+  private static operations: Promise<void> = Promise.resolve()
   private static obsolete: PageBookmark[] = []
+  private static beforeReplace: PageBookmark[] | null = null
   static restoreRevision: number = 0
 
   // Block new edits before draining the queue. Even a failed restore invalidates in-flight encodes.
@@ -32,7 +33,7 @@ export class PageBookmarkRepository {
     if (pageBookmarkChanges.restoring) return false
     pageBookmarkChanges.restoring = true
     PageBookmarkRepository.restoreRevision++
-    await PageBookmarkRepository.writes
+    await PageBookmarkRepository.operations
     return true
   }
 
@@ -41,13 +42,30 @@ export class PageBookmarkRepository {
       for (const mark of PageBookmarkRepository.obsolete) removeBookmarkImage(context.filesDir, mark)
     }
     PageBookmarkRepository.obsolete = []
+    PageBookmarkRepository.beforeReplace = null
     pageBookmarkChanges.restoring = false
     pageBookmarkChanges.revision++
   }
 
   static async list(context: common.UIAbilityContext, gid: string): Promise<PageBookmark[]> {
     if (!validBookmarkPage(gid, 0)) return []
-    return PageBookmarkRepository.read(await LocalDataStore.open(context), gid)
+    return PageBookmarkRepository.snapshot(context, gid)
+  }
+
+  private static snapshot(context: common.UIAbilityContext, gid: string = ''): Promise<PageBookmark[]> {
+    return PageBookmarkRepository.ordered(async (): Promise<PageBookmark[]> => {
+      // The RDB commit is provisional until secrets and live settings also succeed.
+      // Never publish those rows to a concurrent reader or portable export.
+      const previous = PageBookmarkRepository.beforeReplace
+      if (previous !== null) {
+        return previous.filter((row: PageBookmark): boolean => !gid || row.gid === gid)
+          .map((row: PageBookmark): PageBookmark => {
+            return { gid: row.gid, pageIndex: row.pageIndex, pageKey: row.pageKey,
+              updatedAt: row.updatedAt, thumbPath: row.thumbPath }
+          })
+      }
+      return PageBookmarkRepository.read(await LocalDataStore.open(context), gid)
+    })
   }
 
   private static async read(store: relationalStore.RdbStore, gid: string = ''): Promise<PageBookmark[]> {
@@ -65,7 +83,7 @@ export class PageBookmarkRepository {
   }
 
   static async exportActive(context: common.UIAbilityContext): Promise<BackupPageBookmark[]> {
-    const rows = await PageBookmarkRepository.read(await LocalDataStore.open(context))
+    const rows = await PageBookmarkRepository.snapshot(context)
     return rows.map((row: PageBookmark): BackupPageBookmark => {
       return { gid: row.gid, pageIndex: row.pageIndex, pageKey: row.pageKey, updatedAt: row.updatedAt }
     })
@@ -97,11 +115,16 @@ export class PageBookmarkRepository {
     if (!pageBookmarkChanges.restoring || !PageBookmarkRepository.validBackup(entries)) {
       throw new Error('Invalid bookmark restore')
     }
+    await PageBookmarkRepository.ordered((): Promise<void> => PageBookmarkRepository.replaceRows(context, entries))
+  }
+
+  private static async replaceRows(context: common.UIAbilityContext, entries: BackupPageBookmark[]): Promise<void> {
     const store = await LocalDataStore.open(context)
     store.beginTransaction()
     try {
       const old = new Map<string, PageBookmark>()
-      for (const mark of await PageBookmarkRepository.read(store)) old.set(mark.gid + ':' + mark.pageIndex, mark)
+      const previous = await PageBookmarkRepository.read(store)
+      for (const mark of previous) old.set(mark.gid + ':' + mark.pageIndex, mark)
       const now = await PageBookmarkRepository.clock(store)
       await store.executeSql("UPDATE reader_page_bookmarks SET deleted_at=?,updated_at=?,thumb_path='' " +
         "WHERE scope_key='global' AND deleted_at=0", [now, now])
@@ -116,6 +139,7 @@ export class PageBookmarkRepository {
         await store.executeSql(SAVE, [entry.gid, entry.pageIndex, entry.pageKey, Math.max(now, entry.updatedAt), thumb])
       }
       store.commit()
+      PageBookmarkRepository.beforeReplace = previous
       // Secrets and live settings can still fail. Only BackupService knows when rollback is impossible.
       PageBookmarkRepository.obsolete = Array.from(old.values())
     } catch (error) {
@@ -127,8 +151,21 @@ export class PageBookmarkRepository {
   // A late encode must not join an in-flight edit transaction on the same RDB handle.
   static enqueue(work: () => Promise<void>): Promise<void> {
     if (pageBookmarkChanges.restoring) return Promise.reject(new Error('Restore in progress'))
-    const next = PageBookmarkRepository.writes.then(work)
-    PageBookmarkRepository.writes = next.catch((): void => {})
+    return PageBookmarkRepository.ordered(work)
+  }
+
+  // Physical rollback also replaces this table, including for pre-bookmark
+  // backups. Keep reads off the shared handle until the entire transaction ends.
+  static rollbackLocalData(work: () => Promise<void>): Promise<void> {
+    if (!pageBookmarkChanges.restoring) return Promise.reject(new Error('No active restore'))
+    return PageBookmarkRepository.ordered(work)
+  }
+
+  // Restore rejects new edits, not snapshots. Keep all reads outside a
+  // transaction on the same handle and let a failed operation release the queue.
+  private static ordered<T>(work: () => Promise<T>): Promise<T> {
+    const next = PageBookmarkRepository.operations.then(work)
+    PageBookmarkRepository.operations = next.then((): void => {}, (): void => {})
     return next
   }
 
